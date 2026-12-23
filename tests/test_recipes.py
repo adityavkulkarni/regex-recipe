@@ -10,6 +10,7 @@ import datetime as dt
 import ipaddress
 import json
 import re
+import time
 import uuid as uuid_module
 
 import pytest
@@ -361,3 +362,51 @@ def test_fast_search_equals_inline_standalone_pattern(recipe, noise, which):
 def test_no_recipe_matches_empty_text():
     for recipe in recipes.catalog():
         assert not recipe.is_valid(""), recipe.name
+
+
+def _hostile_inputs(recipe):
+    """Inputs that make backtracking engines explode on nested quantifiers: runs of a
+    recipe's own characters and fragments, ending where a match has to fail. Each extra
+    character doubles the time of an exponential pattern: 28 take seconds, yet finish."""
+    chars = sorted({c for ex in recipe.examples for c in ex})
+    samples = [c * 28 + tail for c in chars for tail in ("!", "\x00", " ")]
+    for ex in recipe.examples[:5]:
+        samples.append(ex * 6 + "\x00")
+        samples += [ex[i : i + 2] * 12 + "!" for i in range(min(len(ex) - 1, 24))]
+        if len(ex) > 1:
+            samples.append(ex[:-1] * 8)
+    return samples
+
+
+def _hostile_seconds(recipe):
+    compiled = recipe.compile()
+    start = time.perf_counter()
+    for text in _hostile_inputs(recipe):
+        compiled.fullmatch(text)
+        recipe.search(text)
+        recipe.findall(text)
+    return time.perf_counter() - start
+
+
+@pytest.mark.parametrize("recipe", ALL, ids=IDS)
+def test_no_catastrophic_backtracking(recipe):
+    assert _hostile_seconds(recipe) < 0.5
+
+
+def test_hostile_inputs_would_catch_a_catastrophic_pattern():
+    from regex_recipes import OneOrMore, Recipe
+
+    bad = Recipe(
+        "nested",
+        OneOrMore(OneOrMore("a")),  # (?:a+)+b: the classic exponential pattern
+        "b",
+        title="t",
+        description="d",
+        category="test",
+        examples=["aab"],
+    )
+    assert "a" * 28 + "!" in _hostile_inputs(bad)
+    # 23 characters of that shape already take about 0.1 s (28 take seconds)
+    start = time.perf_counter()
+    bad.compile().fullmatch("a" * 23 + "!")
+    assert time.perf_counter() - start > 0.02
