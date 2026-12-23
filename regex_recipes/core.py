@@ -25,6 +25,7 @@ from typing import (
 from typing import Optional as _Opt
 from typing import Sequence as _Seq
 
+from regex_recipes import _scan
 from regex_recipes.flavors import PYTHON, Flavor, get_flavor
 
 __all__ = [
@@ -758,13 +759,15 @@ class Raw(Component):
         if not isinstance(pattern, str):
             raise TypeError(f"Raw expects a str, got {type(pattern).__name__}")
         self._raw = pattern
-        self._raw_kind = _analyze_raw(pattern)
 
     def _emit(self, ctx: _Ctx) -> str:
         return self._raw
 
     def _kind(self) -> str:
-        return self._raw_kind
+        kind: _Opt[str] = self.__dict__.get("_raw_kind")
+        if kind is None:
+            kind = self.__dict__["_raw_kind"] = _analyze_raw(self._raw)
+        return kind
 
     def _describe(self) -> str:
         return f"the raw pattern {self._raw}"
@@ -1414,23 +1417,27 @@ class Standalone(_Container):
 
 
 def standalone_matches(
-    body: Pattern[str], start: _Opt[Pattern[str]], string: str
+    body: Union[Pattern[str], _scan.Plan], start: _Opt[Pattern[str]], string: str
 ) -> Iterator[Match[str]]:
     """Matches of ``start + body`` in ``string``, found by searching for ``body`` and
     checking ``start`` at each candidate. Same results as one combined pattern: when the
     start check fails at ``i`` the combined pattern can't match at ``i`` either, so the
-    search resumes at ``i + 1``."""
+    search resumes at ``i + 1``. A :class:`regex_recipes._scan.Plan` for ``body`` lets
+    the search jump ahead in long text."""
+    finder = body.iter_from if isinstance(body, _scan.Plan) else body.finditer
     if start is None:
-        return body.finditer(string)
-    return _checked_matches(body, start.match, string)
+        return finder(string)
+    return _checked_matches(finder, start.match, string)
 
 
 def _checked_matches(
-    body: Pattern[str], ok: Callable[[str, int], _Opt[Match[str]]], string: str
+    finder: Callable[[str, int], Iterator[Match[str]]],
+    ok: Callable[[str, int], _Opt[Match[str]]],
+    string: str,
 ) -> Iterator[Match[str]]:
     pos = 0
     while True:
-        for m in body.finditer(string, pos):
+        for m in finder(string, pos):
             if m.start() and ok(string, m.start()) is None:
                 pos = m.start() + 1
                 break
@@ -1500,8 +1507,8 @@ class Regex(Component):
         self._flags = int(flags)
         self._cache: Dict[int, Pattern[str]] = {}
         self._p0: _Opt[Pattern[str]] = None  # compiled with the pattern's own flags
-        self._n0: _Opt[str] = None  # literal every match contains (set with _p0)
-        self._needles: Dict[int, _Opt[str]] = {}
+        self._plans: Dict[int, _scan.Plan] = {}
+        self._pl0: _Opt[_scan.Plan] = None  # plan for the pattern's own flags
 
     @property
     def components(self) -> List[Component]:
@@ -1516,8 +1523,8 @@ class Regex(Component):
         super()._after_copy()
         self._cache = {}
         self._p0 = None
-        self._n0 = None
-        self._needles = {}
+        self._plans = {}
+        self._pl0 = None
 
     def _exact(self) -> _Opt[str]:
         return None if self._flags & re.IGNORECASE else _seq_exact(self._parts)
@@ -1532,17 +1539,17 @@ class Regex(Component):
         searching skips such text without starting the regex engine: the same trick
         grep uses. Most lines of a log, for example, contain no ``@`` at all.
         """
-        try:
-            return self._needles[flags]
-        except KeyError:
-            pass
-        needle = None
-        if not (self._flags | flags) & re.IGNORECASE and not _leading_text(self):
-            literals = self._literals()
-            if literals:
-                needle = max(literals, key=_rarity)
-        self._needles[flags] = needle
-        return needle
+        return self._scan_plan(flags).needle
+
+    def _scan_plan(self, flags: int = 0) -> _scan.Plan:
+        """How to search this pattern fast (see :mod:`regex_recipes._scan`), cached per
+        flag set. Hand-written fragments are analysed like everything else."""
+        plan = self._plans.get(flags)
+        if plan is None:
+            plan = self._plans[flags] = _scan.Plan(self.compile(flags))
+        if not flags:
+            self._pl0 = plan
+        return plan
 
     def _as_regex(self) -> Regex:
         return self
@@ -1607,7 +1614,6 @@ class Regex(Component):
             cached = re.compile(text, combined)
             self._cache[combined] = cached
         if not flags:
-            self._n0 = self._needle(0)
             self._p0 = cached
         return cached
 
@@ -1616,18 +1622,17 @@ class Regex(Component):
         new._flags = self._flags | int(flags)
         return new
 
-    # -- fast paths: skip the cache lookup for the common no-extra-flags call, and skip
-    # -- the regex engine for text that lacks a literal every match needs ------------
+    # -- fast paths: skip text that lacks a literal every match needs, and jump between
+    # -- that literal's occurrences in long text (regex_recipes._scan) ---------------
 
     def match(self, string: str, flags: int = 0) -> _Opt[Match[str]]:
-        p = self._p0
-        if p is None or flags:
-            p, needle = self.compile(flags), self._needle(flags)
-        else:
-            needle = self._n0
-        if needle is not None and needle not in string:
+        plan = self._pl0
+        if plan is None or flags:
+            plan = self._scan_plan(flags)
+        needle = plan.needle  # only on short strings: match() may stop at the start
+        if needle is not None and len(string) <= _scan.SHORT and needle not in string:
             return None
-        return p.match(string)
+        return plan.pattern.match(string)
 
     def fullmatch(self, string: str, flags: int = 0) -> _Opt[Match[str]]:
         p = self._p0
@@ -1636,54 +1641,73 @@ class Regex(Component):
         return p.fullmatch(string)
 
     def search(self, string: str, flags: int = 0) -> _Opt[Match[str]]:
-        p = self._p0
-        if p is None or flags:
-            p, needle = self.compile(flags), self._needle(flags)
-        else:
-            needle = self._n0
-        if needle is not None and needle not in string:
-            return None
-        return p.search(string)
+        plan = self._pl0
+        if plan is None or flags:
+            plan = self._scan_plan(flags)
+        jump = plan.jump
+        if jump is not None and len(string) > jump:
+            return plan.search_long(string)
+        needle = plan.needle
+        if needle is not None:
+            if needle not in string:
+                return None
+        elif plan.any_of is not None:  # every match has one of these
+            for text in plan.any_of:
+                if text in string:
+                    break
+            else:
+                return None
+        return plan.p_search(string)
 
     def test(self, string: str, flags: int = 0) -> bool:
-        p = self._p0
-        if p is None or flags:
-            p, needle = self.compile(flags), self._needle(flags)
-        else:
-            needle = self._n0
-        if needle is not None and needle not in string:
-            return False
-        return p.search(string) is not None
+        plan = self._pl0
+        if plan is None or flags:
+            plan = self._scan_plan(flags)
+        jump = plan.jump
+        if jump is not None and len(string) > jump:
+            return plan.search_long(string) is not None
+        needle = plan.needle
+        if needle is not None:
+            if needle not in string:
+                return False
+        elif plan.any_of is not None:  # every match has one of these
+            for text in plan.any_of:
+                if text in string:
+                    break
+            else:
+                return False
+        return plan.p_search(string) is not None
 
     def findall(self, string: str, flags: int = 0) -> List[Any]:
-        p = self._p0
-        if p is None or flags:
-            p, needle = self.compile(flags), self._needle(flags)
-        else:
-            needle = self._n0
-        if needle is not None and needle not in string:
-            return []
-        return p.findall(string)
+        plan = self._pl0
+        if plan is None or flags:
+            plan = self._scan_plan(flags)
+        return plan.findall(string)
 
     def finditer(self, string: str, flags: int = 0) -> Iterator[Match[str]]:
-        p = self._p0
-        if p is None or flags:
-            p, needle = self.compile(flags), self._needle(flags)
-        else:
-            needle = self._n0
-        if needle is not None and needle not in string:
-            return iter(())
-        return p.finditer(string)
+        plan = self._pl0
+        if plan is None or flags:
+            plan = self._scan_plan(flags)
+        jump = plan.jump
+        if jump is not None and len(string) > jump:
+            return plan.iter_long(string)
+        needle = plan.needle
+        if needle is not None:
+            if needle not in string:
+                return iter(())
+        elif plan.any_of is not None:  # every match has one of these
+            for text in plan.any_of:
+                if text in string:
+                    break
+            else:
+                return iter(())
+        return plan.p_finditer(string)
 
     def extract(self, string: str, flags: int = 0) -> List[str]:
-        p = self._p0
-        if p is None or flags:
-            p, needle = self.compile(flags), self._needle(flags)
-        else:
-            needle = self._n0
-        if needle is not None and needle not in string:
-            return []
-        return [m.group(0) for m in p.finditer(string)]
+        plan = self._pl0
+        if plan is None or flags:
+            plan = self._scan_plan(flags)
+        return [m.group(0) for m in plan.finditer(string)]
 
     def subn(
         self,
@@ -1692,14 +1716,10 @@ class Regex(Component):
         count: int = 0,
         flags: int = 0,
     ) -> Tuple[str, int]:
-        p = self._p0
-        if p is None or flags:
-            p, needle = self.compile(flags), self._needle(flags)
-        else:
-            needle = self._n0
-        if needle is not None and needle not in string:
-            return string, 0
-        return p.subn(repl, string, count)
+        plan = self._pl0
+        if plan is None or flags:
+            plan = self._scan_plan(flags)
+        return plan.subn(repl, string, count)
 
     def sub(
         self,
@@ -1708,24 +1728,16 @@ class Regex(Component):
         count: int = 0,
         flags: int = 0,
     ) -> str:
-        p = self._p0
-        if p is None or flags:
-            p, needle = self.compile(flags), self._needle(flags)
-        else:
-            needle = self._n0
-        if needle is not None and needle not in string:
-            return string
-        return p.sub(repl, string, count)
+        plan = self._pl0
+        if plan is None or flags:
+            plan = self._scan_plan(flags)
+        return plan.subn(repl, string, count)[0]
 
     def split(self, string: str, maxsplit: int = 0, flags: int = 0) -> List[Any]:
-        p = self._p0
-        if p is None or flags:
-            p, needle = self.compile(flags), self._needle(flags)
-        else:
-            needle = self._n0
-        if needle is not None and needle not in string:
-            return [string]
-        return p.split(string, maxsplit)
+        plan = self._pl0
+        if plan is None or flags:
+            plan = self._scan_plan(flags)
+        return plan.split(string, maxsplit)
 
     # -- explanation -----------------------------------------------------------------
 

@@ -508,6 +508,11 @@ class TestRequiredLiterals:
             (Regex(Digit(), CharSet("@"), Digit()), "@"),
             (Regex(Digit(), Group("a", Digit(), "%")), "%"),
             (Regex(Digit(), Str("ab").one_or_more()), "ab"),
+            (Regex(Raw("@+")), "@"),  # hand-written syntax is analysed too
+            (Regex(Raw(r"\w+\s+Holmes")), "Holmes"),
+            (Regex("@", flags=re.IGNORECASE), "@"),  # "@" has no other case
+            (Regex(Regex("x@").ignore_case(), Digit()), "@"),
+            (Regex("http", Optional("s"), "://"), "://"),  # the rarest literal
         ],
     )
     def test_needles(self, rx, needle):
@@ -520,25 +525,29 @@ class TestRequiredLiterals:
             Regex(Str("@").zero_or_more()),  # may repeat zero times
             Regex("a", Lookahead("@")),  # lookarounds consume nothing... and "a" is not rare
             Regex(Either("@", "#")),  # either one, neither required
-            Regex(Raw("@+")),  # raw syntax is opaque
-            Regex("@", flags=re.IGNORECASE),
-            Regex(Regex("x@").ignore_case(), Digit()),  # scoped case-insensitivity
+            Regex(Raw("@*|#")),
+            Regex("x", flags=re.IGNORECASE),  # "x" may be "X"
+            Regex(Regex("x").ignore_case(), Digit()),  # scoped case-insensitivity
             Regex(CharSet("@#")),
+            Regex(Raw("(?:x@)?[bc]")),  # the literals are optional
+            Regex(Raw("(?=@)")),
         ],
     )
     def test_no_false_needles(self, rx):
         needle = rx._needle()
         assert needle is None or needle == "a"
 
-    def test_no_needle_when_the_pattern_starts_with_text(self):
-        # CPython's re already scans ahead for a literal prefix at C speed
-        assert Regex("http", Optional("s"), "://")._needle() is None
-        assert Regex(Group("ab"), Digit(), "@")._needle() is None
+    def test_no_jumping_when_re_scans_for_the_text_itself(self):
+        # CPython's re already scans ahead for a literal prefix: the literal only serves
+        # to reject text quickly
+        assert Regex("Sherlock Holmes")._scan_plan().facts.scan is None
+        assert Regex(Group("ab"), Digit(), "@")._scan_plan().facts.scan is None
+        assert Regex(Raw(r"\w+\s+Holmes"))._scan_plan().facts.scan is not None
 
     def test_needle_respects_extra_flags(self):
-        rx = Regex(Digit(), "@", Digit())
-        assert rx._needle() == "@" and rx._needle(re.IGNORECASE) is None
-        assert rx.search("1@1", re.IGNORECASE) is not None
+        rx = Regex(Digit(), "x", Digit())
+        assert rx._needle() == "x" and rx._needle(re.IGNORECASE) is None
+        assert rx.search("1X1", re.IGNORECASE) is not None
 
     def test_skipping_gives_same_results(self):
         rx = Regex(NamedGroup("user", WordChar().one_or_more()), "@", WordChar().one_or_more())

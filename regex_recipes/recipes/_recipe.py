@@ -17,6 +17,7 @@ from typing import (
     Union,
 )
 
+from regex_recipes import _scan
 from regex_recipes.core import (
     Component,
     ComponentLike,
@@ -27,7 +28,7 @@ from regex_recipes.core import (
 )
 
 #: How a recipe searches text: (needle, body + end check, start check or None).
-_Plan = Tuple[Optional[str], Pattern[str], Optional[Pattern[str]]]
+_Plan = Tuple[Optional[str], _scan.Plan, Optional[Pattern[str]]]
 
 __all__ = ["Recipe", "register", "get", "names", "catalog", "categories", "search"]
 
@@ -105,7 +106,7 @@ class Recipe(Regex):
         if plan is None:
             guard = Standalone(Regex(*self._parts), boundary=self.boundary)
             body, start = guard._python_finder(self.flags | flags)
-            plan = cache[flags] = (self._needle(flags), body, start)
+            plan = cache[flags] = (self._needle(flags), _scan.Plan(body), start)
         if not flags:
             self._plan0 = plan
         return plan
@@ -115,10 +116,10 @@ class Recipe(Regex):
         plan = self._plan0
         if plan is None or flags:
             plan = self._plan(flags)
-        needle, body, _ = plan
-        if needle is not None and needle not in string:
+        needle, body, _ = plan  # the needle only on short strings: match() may stop early
+        if needle is not None and len(string) <= _scan.SHORT and needle not in string:
             return None
-        return body.match(string)  # nothing precedes position 0: no start check
+        return body.pattern.match(string)  # nothing precedes position 0: no start check
 
     def search(self, string: str, flags: int = 0) -> Optional[Match[str]]:
         """The first standalone match in ``string``."""
@@ -128,11 +129,11 @@ class Recipe(Regex):
         needle, body, start = plan
         if needle is not None and needle not in string:
             return None
-        m = body.search(string)
+        m = body.search_from(string)
         if start is None:
             return m
         while m is not None and m.start() and start.match(string, m.start()) is None:
-            m = body.search(string, m.start() + 1)
+            m = body.search_from(string, m.start() + 1)
         return m
 
     def test(self, string: str, flags: int = 0) -> bool:
@@ -154,9 +155,9 @@ class Recipe(Regex):
         if needle is not None and needle not in string:
             return []
         found = standalone_matches(body, start, string)
-        if body.groups == 0:
+        if body.pattern.groups == 0:
             return [m.group(0) for m in found]
-        if body.groups == 1:
+        if body.pattern.groups == 1:
             return [m.groups("")[0] for m in found]
         return [m.groups("") for m in found]
 
