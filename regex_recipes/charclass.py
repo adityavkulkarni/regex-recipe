@@ -150,6 +150,9 @@ class CharClass(Component):
             return f"any character except {self._label}"
         if self._negated:
             return "any character except " + ", ".join(words)
+        if len(self._items) == 1 and self._items[0][0] == "range":
+            _, start, end = self._items[0]
+            return f"a character from {start} to {end}"
         if len(words) == 1:
             return words[0] if self._items[0][0] == "shorthand" else f"the character {words[0]}"
         return "one character from: " + ", ".join(words)

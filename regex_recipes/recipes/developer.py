@@ -60,13 +60,15 @@ uuid = register(
 # --- semantic versioning -------------------------------------------------------------
 
 _digits = AsciiDigit()
-_numeric_id = OneOf("0", Range("1", "9") + _digits.zero_or_more())
+_numeric_id = OneOf("0", Range("1", "9") + _digits.zero_or_more()).labeled(
+    "a number without leading zeros"
+)
 _ident_char = Alphanumeric() | "-"
 _prerelease_id = OneOf(
     _numeric_id,
     _digits.zero_or_more() + (Letter() | "-") + _ident_char.zero_or_more(),
-)
-_build_id = _ident_char.one_or_more()
+).labeled("a pre-release identifier (a number, or letters, digits and hyphens)")
+_build_id = _ident_char.one_or_more().labeled("a build identifier (letters, digits, hyphens)")
 
 semver = register(
     Recipe(

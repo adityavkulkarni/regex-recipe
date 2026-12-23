@@ -643,7 +643,7 @@ class Component:
         if _is_leaf(child):
             out.append("  " * depth + f"- {prefix} {child._describe()}")
         else:
-            out.append("  " * depth + f"- {prefix}:")
+            out.append("  " * depth + f"- {prefix.rstrip(':')}:")
             child._explain(out, depth + 1)
 
 
@@ -1021,7 +1021,7 @@ class Group(_Container):
         return ATOM
 
     def _explain(self, out: List[str], depth: int, root: bool = False) -> None:
-        self._explain_wrapper(out, depth, "captured as a group")
+        self._explain_wrapper(out, depth, "captured as a group:")
 
 
 class NonCapturingGroup(_Container):
@@ -1055,7 +1055,7 @@ class NamedGroup(_Container):
         return ATOM
 
     def _explain(self, out: List[str], depth: int, root: bool = False) -> None:
-        self._explain_wrapper(out, depth, f'captured as "{self.name}"')
+        self._explain_wrapper(out, depth, f'captured as "{self.name}":')
 
 
 class Atomic(_Container):
