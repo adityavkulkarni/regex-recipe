@@ -2,7 +2,7 @@
 
 import re
 import pytest
-from src.regex_recipes import (
+from regex_recipes import (
     AllChars,
     CharSet,
     Digit,
