@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from regex_recipes import recipes
 from regex_recipes.cli import main
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,7 +23,9 @@ def test_readme_python_examples():
     result = doctest.testfile(
         str(ROOT / "README.md"),
         module_relative=False,
-        optionflags=doctest.ELLIPSIS,
+        # NORMALIZE_WHITESPACE lets an example omit a blank line inside printed output,
+        # which doctest would otherwise make the README show as <BLANKLINE>.
+        optionflags=doctest.ELLIPSIS | doctest.NORMALIZE_WHITESPACE,
         raise_on_error=False,
     )
     assert result.attempted > 20
@@ -82,3 +85,36 @@ def test_tour_example_runs():
         env=env,
     )
     assert proc.returncode == 0, proc.stderr
+
+
+def test_readme_recipe_count_is_current():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert f"**{len(recipes.names())} ready-made recipes**" in readme
+
+
+def test_docs_link_to_github_not_relative_paths():
+    """README.md is also the PyPI page, where relative links such as RECIPES.md break."""
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    links = re.findall(r"\]\(([^)]+)\)", readme)
+    relative = [link for link in links if not link.startswith(("https://", "http://"))]
+    assert not relative, relative
+
+
+def _package_modules():
+    import pkgutil
+
+    import regex_recipes
+
+    names = ["regex_recipes"]
+    for info in pkgutil.walk_packages(regex_recipes.__path__, prefix="regex_recipes."):
+        if not info.name.endswith("__main__"):
+            names.append(info.name)
+    return names
+
+
+@pytest.mark.parametrize("name", _package_modules())
+def test_docstring_examples(name):
+    import importlib
+
+    result = doctest.testmod(importlib.import_module(name), optionflags=doctest.ELLIPSIS)
+    assert result.failed == 0

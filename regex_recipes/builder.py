@@ -4,8 +4,8 @@
 element::
 
     >>> from regex_recipes import R
-    >>> R().literal("v").digits().then(".").digit().one_or_more().build().pattern
-    'v\\d+\\.\\d+'
+    >>> print(R().literal("v").digits().then(".").digit().one_or_more().build().pattern)
+    v\\d+\\.\\d+
 """
 
 from __future__ import annotations

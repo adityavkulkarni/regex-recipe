@@ -74,7 +74,7 @@ def cmd_list(args: argparse.Namespace) -> int:
     for r in items:
         if r.category != current:
             current = r.category
-            _print(f"\n{current.upper()}")
+            _print(("\n" if r is not items[0] else "") + current.upper())
         _print(f"  {r.name.ljust(width)}  {r.title}")
     _print(f"\n{len(items)} recipes. Details: regex-recipes show NAME")
     return 0
@@ -116,7 +116,7 @@ def cmd_show(args: argparse.Namespace) -> int:
         _print(textwrap.indent("\n".join(recipe.explain().splitlines()[1:]), "  "))
     if recipe.group_names:
         _print("\nGroups: " + ", ".join(recipe.group_names))
-    _print("\nMatches:      " + ", ".join(recipe.examples[:5]))
+    _print("\nMatches:       " + ", ".join(recipe.examples[:5]))
     _print("Doesn't match: " + ", ".join(repr(x) for x in recipe.counterexamples[:5]))
     _print("Works in: " + ", ".join(recipe.supported_flavors()))
     for note in recipe.notes:
@@ -222,11 +222,21 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="regex-recipes",
         description=(
-            "Tested, ready-made regular expressions: browse them, test text against them, "
-            "grep files with them, and export them to JavaScript, Go, Java, .NET, PCRE, Rust "
-            "or Python."
+            "Tested, ready-made regular expressions: browse them, test text against them,\n"
+            "grep files with them, and export them to JavaScript, Go, Java, .NET, PCRE,\n"
+            "Rust or Python."
         ),
-        epilog="Try: regex-recipes show email --flavor js  |  regex-recipes grep ipv4 app.log -o",
+        epilog=(
+            "examples:\n"
+            "  regex-recipes list date\n"
+            "  regex-recipes show email --flavor js\n"
+            "  regex-recipes test ipv4 192.168.0.1 300.1.1.1\n"
+            "  regex-recipes grep ipv4 access.log --only-matching\n"
+            "  regex-recipes range 0 255 --flavor java\n"
+            "\n"
+            "Run 'regex-recipes COMMAND --help' for a command's options."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("--version", action="version", version=f"regex-recipes {__version__}")
     sub = parser.add_subparsers(dest="command", metavar="COMMAND")
@@ -259,7 +269,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("name")
     p.add_argument("files", nargs="*", help="files to search (default: stdin)")
     p.add_argument("-o", "--only-matching", action="store_true", help="print each match")
-    p.add_argument("-c", "--count", action="store_true", help="print the number of matches")
+    p.add_argument(
+        "-c", "--count", action="store_true", help="print how many lines match (with -o: matches)"
+    )
     p.add_argument("-n", "--line-number", action="store_true")
     p.add_argument("-H", "--with-filename", action="store_true")
     p.add_argument("-i", "--ignore-case", action="store_true")

@@ -14,6 +14,8 @@ print(recipes.semver.to("javascript"))            # export to another language
 
 From the command line: `regex-recipes show NAME --flavor js`.
 
+The patterns below are the bare patterns, for validating whole strings and for composing. When a recipe searches text, it only reports standalone matches: `ipv4` finds nothing inside `300.1.1.1`. `recipe.standalone()` gives that search pattern.
+
 ## Internet
 
 | Recipe | What it matches | Works in |
@@ -21,10 +23,10 @@ From the command line: `regex-recipes show NAME --flavor js`.
 | [`domain`](#domain) | Domain name | all |
 | [`email`](#email) | Email address | all |
 | [`ipv4`](#ipv4) | IPv4 address | all |
-| [`ipv4_cidr`](#ipv4-cidr) | IPv4 CIDR block | all |
+| [`ipv4_cidr`](#ipv4_cidr) | IPv4 CIDR block | all |
 | [`ipv6`](#ipv6) | IPv6 address | all |
-| [`ipv6_cidr`](#ipv6-cidr) | IPv6 CIDR block | all |
-| [`mac_address`](#mac-address) | MAC address | all |
+| [`ipv6_cidr`](#ipv6_cidr) | IPv6 CIDR block | all |
+| [`mac_address`](#mac_address) | MAC address | all |
 | [`port`](#port) | Port number | all |
 | [`slug`](#slug) | URL slug | all |
 | [`url`](#url) | Web URL | all |
@@ -34,8 +36,8 @@ From the command line: `regex-recipes show NAME --flavor js`.
 | Recipe | What it matches | Works in |
 |---|---|---|
 | [`base64`](#base64) | Base64 string | all |
-| [`git_sha`](#git-sha) | Git commit hash | all |
-| [`hex_color`](#hex-color) | Hex color | all |
+| [`git_sha`](#git_sha) | Git commit hash | all |
+| [`hex_color`](#hex_color) | Hex color | all |
 | [`identifier`](#identifier) | Identifier | all |
 | [`jwt`](#jwt) | JSON Web Token | all |
 | [`md5`](#md5) | MD5 hash | all |
@@ -49,54 +51,54 @@ From the command line: `regex-recipes show NAME --flavor js`.
 
 | Recipe | What it matches | Works in |
 |---|---|---|
-| [`iso_date`](#iso-date) | ISO 8601 date | all |
-| [`iso_datetime`](#iso-datetime) | ISO 8601 date-time | all |
+| [`iso_date`](#iso_date) | ISO 8601 date | all |
+| [`iso_datetime`](#iso_datetime) | ISO 8601 date-time | all |
 | [`rfc3339`](#rfc3339) | RFC 3339 timestamp | all |
-| [`time_12h`](#time-12h) | 12-hour time | all |
-| [`time_24h`](#time-24h) | 24-hour time | all |
-| [`us_date`](#us-date) | US date | all |
+| [`time_12h`](#time_12h) | 12-hour time | all |
+| [`time_24h`](#time_24h) | 24-hour time | all |
+| [`us_date`](#us_date) | US date | all |
 
 ## Numbers
 
 | Recipe | What it matches | Works in |
 |---|---|---|
-| [`binary_number`](#binary-number) | Binary literal | all |
-| [`decimal_number`](#decimal-number) | Decimal number | all |
-| [`float_number`](#float-number) | Floating-point number | all |
-| [`hex_number`](#hex-number) | Hexadecimal literal | all |
+| [`binary_number`](#binary_number) | Binary literal | all |
+| [`decimal_number`](#decimal_number) | Decimal number | all |
+| [`float_number`](#float_number) | Floating-point number | all |
+| [`hex_number`](#hex_number) | Hexadecimal literal | all |
 | [`integer`](#integer) | Integer | all |
-| [`json_number`](#json-number) | JSON number | all |
-| [`number_with_commas`](#number-with-commas) | Number with thousands separators | all |
+| [`json_number`](#json_number) | JSON number | all |
+| [`number_with_commas`](#number_with_commas) | Number with thousands separators | all |
 | [`percentage`](#percentage) | Percentage | all |
-| [`usd_amount`](#usd-amount) | US dollar amount | all |
+| [`usd_amount`](#usd_amount) | US dollar amount | all |
 
 ## Personal & Finance
 
 | Recipe | What it matches | Works in |
 |---|---|---|
-| [`ca_postal_code`](#ca-postal-code) | Canadian postal code | all |
-| [`credit_card`](#credit-card) | Credit card number | all |
+| [`ca_postal_code`](#ca_postal_code) | Canadian postal code | all |
+| [`credit_card`](#credit_card) | Credit card number | all |
 | [`iban`](#iban) | IBAN | all |
-| [`india_pin_code`](#india-pin-code) | Indian PIN code | all |
-| [`phone_e164`](#phone-e164) | International phone number (E.164) | all |
-| [`uk_postcode`](#uk-postcode) | UK postcode | all |
-| [`us_phone`](#us-phone) | US phone number | all |
-| [`us_ssn`](#us-ssn) | US Social Security number | all |
-| [`us_zip`](#us-zip) | US ZIP code | all |
+| [`india_pin_code`](#india_pin_code) | Indian PIN code | all |
+| [`phone_e164`](#phone_e164) | International phone number (E.164) | all |
+| [`uk_postcode`](#uk_postcode) | UK postcode | all |
+| [`us_phone`](#us_phone) | US phone number | all |
+| [`us_ssn`](#us_ssn) | US Social Security number | all |
+| [`us_zip`](#us_zip) | US ZIP code | all |
 
 ## Text
 
 | Recipe | What it matches | Works in |
 |---|---|---|
-| [`double_quoted_string`](#double-quoted-string) | Double-quoted string | all |
+| [`double_quoted_string`](#double_quoted_string) | Double-quoted string | all |
 | [`hashtag`](#hashtag) | Hashtag | all |
-| [`single_quoted_string`](#single-quoted-string) | Single-quoted string | all |
+| [`single_quoted_string`](#single_quoted_string) | Single-quoted string | all |
 
 ## Geo
 
 | Recipe | What it matches | Works in |
 |---|---|---|
-| [`lat_long`](#lat-long) | Latitude, longitude pair | all |
+| [`lat_long`](#lat_long) | Latitude, longitude pair | all |
 | [`latitude`](#latitude) | Latitude | all |
 | [`longitude`](#longitude) | Longitude | all |
 
@@ -364,7 +366,7 @@ Matches: `0.0.4`, `1.2.3`, `10.20.30`, `1.1.2-prerelease+meta`, `1.0.0-alpha`, `
 
 Doesn't match: `1`, `1.2`, `1.2.3-0123`, `1.2.3-0123.0123`, `01.1.1`, `1.01.1`, `1.2.3.DEV`, `1.2-SNAPSHOT`, `1.1.2+.123`, `+invalid`, `-invalid`, `alpha`, `v1.2.3`
 
-> A leading 'v' (v1.2.3) is not part of SemVer; strip it before matching.
+> A leading 'v' is not part of SemVer, so is_valid('v1.2.3') is False; searching text still finds 1.2.3 inside v1.2.3.
 
 Reference: <https://semver.org/#is-there-a-suggested-regular-expression-regex-to-check-a-semver-string>
 

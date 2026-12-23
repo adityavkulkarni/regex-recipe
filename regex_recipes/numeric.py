@@ -1,8 +1,13 @@
 """Numeric ranges as regular expressions.
 
 ``NumberRange(0, 255)`` matches exactly the integers 0 to 255, written without
-leading zeros, and renders as ``(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9][0-9]|[0-9])``.
-Longer alternatives come first so a search never stops early at ``25`` in ``255``.
+leading zeros. Longer alternatives come first, so a search never stops early at
+``25`` in ``255``::
+
+    >>> print(NumberRange(0, 255))
+    (?:1[0-9]{2}|2[0-4][0-9]|25[0-5]|[1-9][0-9]|[0-9])
+    >>> print(NumberRange(1, 12, width=2))
+    (?:1[0-2]|0[1-9])
 
 The splitting algorithm follows the approach of the JavaScript ``to-regex-range``
 package: break the range at every ``...9`` / ``...0`` boundary so that each piece is

@@ -44,10 +44,10 @@ hex_color = register(
 Then:
 
 1. **Export it** from `regex_recipes/recipes/__init__.py`.
-2. **Regenerate the catalog** with `python scripts/gen_recipes_md.py`.
+2. **Regenerate the catalog** with `python scripts/gen_recipes_md.py`. This rewrites RECIPES.md and the recipe list in README.md.
 3. **Run the tests** with `pytest`. Every recipe is checked automatically:
    - all its examples match, and none of its counterexamples do;
-   - each example is found whole inside surrounding text;
+   - each example is found whole inside surrounding text (except for `password`, where any character is allowed);
    - it exports to every flavor, or raises a clear error for flavors that can't express it;
    - its explanation renders;
    - it finishes quickly on long, hostile input.
@@ -75,7 +75,7 @@ mypy
 pytest
 ```
 
-The README's examples are tested too. If you change behavior that the README shows, update the README.
+The examples in the README and in docstrings run as tests too. If you change behavior they show, update them. README.md is also the project's PyPI page, so link to files with full GitHub URLs rather than relative paths.
 
 ## Releasing (maintainers)
 

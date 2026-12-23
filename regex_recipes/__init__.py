@@ -5,8 +5,8 @@ for common formats, explain any pattern in plain English, and export it to
 JavaScript, Go, Java, .NET, PCRE or Rust.
 
     >>> from regex_recipes import Regex, Digit, recipes
-    >>> Regex(Digit().times(3), "-", Digit().times(4)).pattern
-    '\\d{3}-\\d{4}'
+    >>> print(Regex(Digit().times(3), "-", Digit().times(4)).pattern)
+    \\d{3}-\\d{4}
     >>> recipes.ipv4.is_valid("192.168.0.1")
     True
 """

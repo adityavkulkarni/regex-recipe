@@ -119,7 +119,10 @@ semver = register(
         references=[
             "https://semver.org/#is-there-a-suggested-regular-expression-regex-to-check-a-semver-string"
         ],
-        notes=["A leading 'v' (v1.2.3) is not part of SemVer; strip it before matching."],
+        notes=[
+            "A leading 'v' is not part of SemVer, so is_valid('v1.2.3') is False; "
+            "searching text still finds 1.2.3 inside v1.2.3."
+        ],
     )
 )
 

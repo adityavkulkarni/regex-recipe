@@ -2,10 +2,10 @@
 
 Classes combine with ``|`` into one bracket expression and negate with ``~``::
 
-    >>> str(Range("a", "z") | Range("A", "Z") | Digit())
-    '[a-zA-Z\\d]'
-    >>> str(~CharSet("aeiou"))
-    '[^aeiou]'
+    >>> print(Range("a", "z") | Range("A", "Z") | Digit())
+    [a-zA-Z\\d]
+    >>> print(~CharSet("aeiou"))
+    [^aeiou]
 """
 
 from __future__ import annotations

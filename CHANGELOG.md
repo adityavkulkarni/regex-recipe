@@ -12,7 +12,7 @@ A rewrite. Patterns that 0.1 silently built wrong are now correct, and the libra
 - **A quantifier on multi-character text applies to all of it.** `Str("ab").one_or_more()` is now `(?:ab)+`; 0.1 produced `ab+`. The same fix applies to `Raw("a|b")` and to sequences.
 - **`Str("   ")` keeps every space.** 0.1 collapsed runs of spaces to one.
 - **`CharSet("[")` and other special characters are escaped correctly** inside classes.
-- **Python 3.9 or newer is required.**
+- **Python 3.9 or newer is required.** 0.1 supported 3.8.
 
 ### Added
 
@@ -47,7 +47,8 @@ A rewrite. Patterns that 0.1 silently built wrong are now correct, and the libra
 ### Verified
 
 - **Cross-engine checks:** CI runs every exported pattern in Node.js, Go, Java, PHP and .NET and checks that each engine matches exactly what Python matches.
-- **Documentation tests:** README examples, both Python and command-line, run as tests.
+- **Backtracking tests:** every recipe is run on hostile inputs built to trigger catastrophic backtracking.
+- **Documentation tests:** README and docstring examples, both Python and command-line, run as tests.
 
 ## 0.1.0
 
