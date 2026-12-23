@@ -94,6 +94,20 @@ Recipes skip matches that are glued to a longer word or number:
 
 ```
 
+### Speed up patterns you already have
+
+Wrap any regular expression in `Raw` to search it with the same shortcuts the recipes use. The matches are exactly the ones `re` finds:
+
+```pycon
+>>> from regex_recipes import Raw, Regex
+>>> holmes = Regex(Raw(r"\w+\s+Holmes"))
+>>> holmes.findall("Sherlock Holmes and Mycroft Holmes")
+['Sherlock Holmes', 'Mycroft Holmes']
+
+```
+
+regex-recipes reads the pattern the way `re` compiles it and finds text that every match needs, here `Holmes`. A string without that text is rejected at once. In long text, the search jumps from one occurrence to the next instead of trying every position. The Performance section below shows when this pays off.
+
 ### Find the recipe you need
 
 ```pycon
@@ -313,7 +327,7 @@ In a tight loop where every nanosecond counts, call `.compile()` once and use th
   - Python's `ipaddress`, `uuid`, `json.loads`, `float()` and `datetime`;
   - the WHATWG email regex that browsers use;
   - the official semver.org regex.
-- **Speedups change nothing.** Property tests check that the faster search paths return exactly what the plain pattern returns.
+- **Speedups change nothing.** Property tests generate thousands of random patterns, run each through every search method with the shortcuts on, off and forced, and check that regex-recipes returns exactly what `re` returns.
 - **In other engines.** CI runs exported patterns in Node.js, Go, Java, PHP and .NET, and checks that each engine matches exactly what Python matches: 1,487 cases per engine, or 540 for Go, which can't run the standalone search patterns. Rust exports are not run yet.
 - **On every platform.** CI runs the tests on Python 3.9 to 3.14 on Linux and Windows, and on Python 3.10 to 3.14 on macOS.
 - **This README.** Every example in it runs as a test.

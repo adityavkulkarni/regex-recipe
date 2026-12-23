@@ -2,6 +2,22 @@
 
 This project follows [Semantic Versioning](https://semver.org/). Before 1.0, minor versions may change behavior. Each such change is listed under "Changed".
 
+## Unreleased
+
+### Added
+
+- **Faster searching for every pattern, hand-written ones included.** regex-recipes now reads the parse tree that `re` itself compiles, so `Regex(Raw(r"..."))` gets the same shortcuts as a pattern built from components:
+  - **Quick rejection.** A string without text that every match needs is rejected before the regex engine starts. 0.2.0 did this only for text the builder could see, never inside `Raw`.
+  - **Jumping through long text.** In a long string, searching jumps between occurrences of that text with `str.find`, and starts `re` only where a match can begin. When the branches of an alternation share no text, it jumps to the nearest text of any branch.
+  - **Only the end of the text** is searched for a pattern of bounded length that ends with `$` or `\Z`.
+  - **Knowing when not to.** A cost model, calibrated against `re`, leaves the search to `re` where its own scan is as fast. That covers patterns that start with literal text, patterns that start with `^` or `\A`, and text where candidates are close together.
+- **A benchmark suite** in [`benchmarks/`](benchmarks/README.md). It runs all 145 benchmarks that [rebar](https://github.com/BurntSushi/rebar) defines for Python's `re`, 200 random patterns and the recipes, with interleaved timing and confidence intervals.
+
+### Changed
+
+- **A match's `pos` and `endpos` can differ from `re`'s.** Every match still comes from `re`, so the matches are identical, but these two attributes record the stretch of text that was searched.
+- **Possessive quantifiers and atomic groups skip the shortcuts** on a Python whose `re` gets them wrong, such as 3.11.0. regex-recipes checks this when it loads.
+
 ## 0.2.0 (2026-12-23)
 
 A rewrite. Patterns that 0.1 silently built wrong are now correct, and the library now ships ready-made recipes, export to other languages, explanations and a command-line tool.
