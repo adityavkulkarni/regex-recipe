@@ -1,15 +1,40 @@
-"""Fluent builder API for regex construction."""
+"""Fluent, chainable builder API.
 
-from typing import Optional, Union
+``Builder`` reads left to right; quantifier methods apply to the most recently added
+element::
 
-from regex_recipes.components import (
-    AllChars,
+    >>> from regex_recipes import R
+    >>> R().literal("v").digits().then(".").digit().one_or_more().build().pattern
+    'v\\d+\\.\\d+'
+"""
+
+from __future__ import annotations
+
+import builtins
+import re
+from typing import Any, Callable, List, Pattern, Union
+
+from regex_recipes.charclass import (
+    AsciiDigit,
     CharSet,
-    Component,
     Digit,
-    Digits,
+    HexDigit,
+    Letter,
+    Lowercase,
+    Range,
+    Uppercase,
+    Whitespace,
+    WordChar,
+)
+from regex_recipes.core import (
+    _UNSET,
+    AllChars,
+    BackRef,
+    Component,
+    ComponentLike,
     Either,
     EndOfLine,
+    EndOfString,
     Group,
     Lookahead,
     Lookbehind,
@@ -17,166 +42,258 @@ from regex_recipes.components import (
     NegativeLookahead,
     NegativeLookbehind,
     NonCapturingGroup,
+    OneOf,
     OneOrMore,
-    Optional as OptionalComp,
-    Range,
+    Optional,
+    Raw,
     Regex,
     Repeat,
-    Sequence,
     StartOfLine,
+    StartOfString,
     Str,
-    Raw,
     WordBoundary,
-    WordChar,
-    Whitespace,
     ZeroOrMore,
+    coerce,
 )
+from regex_recipes.numeric import NumberRange
+
+__all__ = ["Builder", "R"]
+
+_Text = builtins.str
 
 
 class Builder:
-    """Fluent builder for constructing regex patterns."""
+    """Chainable regex builder. Call :meth:`build` to get a :class:`Regex`.
+
+    A ``Builder`` can be passed anywhere a component is accepted.
+    """
 
     def __init__(self) -> None:
-        self._components: list[Component] = []
+        self._components: List[Component] = []
+        self._flags = 0
 
-    def str(self, text: str) -> "Builder":
-        """Add a literal string (auto-escaped)."""
-        self._components.append(Str(text))
+    # -- internals -------------------------------------------------------------------
+
+    def _add(self, component: ComponentLike) -> Builder:
+        self._components.append(coerce(component))
         return self
 
-    def raw(self, pattern: str) -> "Builder":
-        """Add a raw regex pattern (no escaping)."""
-        self._components.append(Raw(pattern))
-        return self
-
-    def char_set(self, chars: str) -> "Builder":
-        """Add a character set [abc]."""
-        self._components.append(CharSet(chars))
-        return self
-
-    def range(self, start: str, end: str) -> "Builder":
-        """Add a character range [a-z]."""
-        self._components.append(Range(start, end))
-        return self
-
-    def digit(self) -> "Builder":
-        """Add a single digit \\d."""
-        self._components.append(Digit())
-        return self
-
-    def digits(self) -> "Builder":
-        """Add one or more digits \\d+."""
-        self._components.append(Digits())
-        return self
-
-    def word_char(self) -> "Builder":
-        """Add a word character \\w."""
-        self._components.append(WordChar())
-        return self
-
-    def whitespace(self) -> "Builder":
-        """Add a whitespace character \\s."""
-        self._components.append(Whitespace())
-        return self
-
-    def any(self) -> "Builder":
-        """Add any character (dot)."""
-        self._components.append(AllChars())
-        return self
-
-    def start_of_line(self) -> "Builder":
-        """Add start of line anchor ^."""
-        self._components.append(StartOfLine())
-        return self
-
-    def end_of_line(self) -> "Builder":
-        """Add end of line anchor $."""
-        self._components.append(EndOfLine())
-        return self
-
-    def word_boundary(self) -> "Builder":
-        """Add word boundary anchor \\b."""
-        self._components.append(WordBoundary())
-        return self
-
-    def group(self, component: Component) -> "Builder":
-        """Add a capturing group."""
-        self._components.append(Group(component))
-        return self
-
-    def non_capturing_group(self, component: Component) -> "Builder":
-        """Add a non-capturing group."""
-        self._components.append(NonCapturingGroup(component))
-        return self
-
-    def named_group(self, name: str, component: Component) -> "Builder":
-        """Add a named capturing group."""
-        self._components.append(NamedGroup(name, component))
-        return self
-
-    def zero_or_more(self) -> "Builder":
-        """Apply zero-or-more quantifier * to last component."""
+    def _quantify(self, wrap: Callable[[Component], Component]) -> Builder:
         if not self._components:
-            raise ValueError("No component to quantify")
-        last = self._components.pop()
-        self._components.append(ZeroOrMore(last))
+            raise ValueError("No component to quantify: add something first")
+        self._components.append(wrap(self._components.pop()))
         return self
 
-    def one_or_more(self) -> "Builder":
-        """Apply one-or-more quantifier + to last component."""
-        if not self._components:
-            raise ValueError("No component to quantify")
-        last = self._components.pop()
-        self._components.append(OneOrMore(last))
+    def __regex_component__(self) -> Regex:
+        return self.build()
+
+    # -- literals and raw patterns ---------------------------------------------------
+
+    def literal(self, text: _Text) -> Builder:
+        """Add literal text (special characters are escaped)."""
+        return self._add(Str(text))
+
+    def str(self, text: _Text) -> Builder:
+        """Alias of :meth:`literal`."""
+        return self.literal(text)
+
+    def raw(self, pattern: _Text) -> Builder:
+        """Add a hand-written regex fragment (no escaping)."""
+        return self._add(Raw(pattern))
+
+    def then(self, *components: ComponentLike) -> Builder:
+        """Add one or more components or literal strings."""
+        for component in components:
+            self._add(component)
         return self
 
-    def optional(self) -> "Builder":
-        """Apply optional quantifier ? to last component."""
-        if not self._components:
-            raise ValueError("No component to quantify")
-        last = self._components.pop()
-        self._components.append(OptionalComp(last))
+    # -- character classes -----------------------------------------------------------
+
+    def char_set(self, chars: _Text) -> Builder:
+        """Any one of ``chars``: ``[abc]``."""
+        return self._add(CharSet(chars))
+
+    def not_char_set(self, chars: _Text) -> Builder:
+        """Any character except ``chars``: ``[^abc]``."""
+        return self._add(CharSet(chars, negate=True))
+
+    def range(self, start: _Text, end: _Text) -> Builder:
+        """A character range: ``[a-z]``."""
+        return self._add(Range(start, end))
+
+    def digit(self) -> Builder:
+        r"""A digit ``\d``."""
+        return self._add(Digit())
+
+    def digits(self) -> Builder:
+        r"""One or more digits ``\d+``."""
+        return self._add(OneOrMore(Digit()))
+
+    def ascii_digit(self) -> Builder:
+        """An ASCII digit ``[0-9]``."""
+        return self._add(AsciiDigit())
+
+    def hex_digit(self) -> Builder:
+        """A hexadecimal digit ``[0-9a-fA-F]``."""
+        return self._add(HexDigit())
+
+    def letter(self) -> Builder:
+        """An ASCII letter ``[a-zA-Z]``."""
+        return self._add(Letter())
+
+    def lowercase(self) -> Builder:
+        """A lowercase letter ``[a-z]``."""
+        return self._add(Lowercase())
+
+    def uppercase(self) -> Builder:
+        """An uppercase letter ``[A-Z]``."""
+        return self._add(Uppercase())
+
+    def word_char(self) -> Builder:
+        r"""A word character ``\w``."""
+        return self._add(WordChar())
+
+    def whitespace(self) -> Builder:
+        r"""A whitespace character ``\s``."""
+        return self._add(Whitespace())
+
+    def any(self) -> Builder:
+        """Any character except newline ``.``."""
+        return self._add(AllChars())
+
+    def number_range(self, lo: int, hi: int, *, width: Union[int, None] = None) -> Builder:
+        """An integer from ``lo`` to ``hi`` (see :class:`NumberRange`)."""
+        return self._add(NumberRange(lo, hi, width=width))
+
+    # -- anchors ---------------------------------------------------------------------
+
+    def start_of_line(self) -> Builder:
+        """``^``."""
+        return self._add(StartOfLine())
+
+    def end_of_line(self) -> Builder:
+        """``$``."""
+        return self._add(EndOfLine())
+
+    def start_of_string(self) -> Builder:
+        r"""``\A``: very start of the text."""
+        return self._add(StartOfString())
+
+    def end_of_string(self) -> Builder:
+        r"""``\Z``: very end of the text."""
+        return self._add(EndOfString())
+
+    def word_boundary(self) -> Builder:
+        r"""``\b``."""
+        return self._add(WordBoundary())
+
+    # -- groups and alternation ------------------------------------------------------
+
+    def group(self, *components: ComponentLike) -> Builder:
+        """A capturing group ``(...)``."""
+        return self._add(Group(*components))
+
+    def non_capturing_group(self, *components: ComponentLike) -> Builder:
+        """A non-capturing group ``(?:...)``."""
+        return self._add(NonCapturingGroup(*components))
+
+    def named_group(self, name: _Text, *components: ComponentLike) -> Builder:
+        """A named capturing group."""
+        return self._add(NamedGroup(name, *components))
+
+    def backreference(self, ref: Union[int, _Text]) -> Builder:
+        """Match the same text as an earlier group (by number or name)."""
+        return self._add(BackRef(ref))
+
+    def either(self, *components: ComponentLike) -> Builder:
+        """Alternation ``(?:a|b|c)``."""
+        return self._add(Either(*components))
+
+    def one_of(self, *options: Any) -> Builder:
+        """Alternation of literal strings, longest first (see :class:`OneOf`)."""
+        return self._add(OneOf(*options))
+
+    # -- lookarounds -----------------------------------------------------------------
+
+    def lookahead(self, *components: ComponentLike) -> Builder:
+        """``(?=...)``."""
+        return self._add(Lookahead(*components))
+
+    def negative_lookahead(self, *components: ComponentLike) -> Builder:
+        """``(?!...)``."""
+        return self._add(NegativeLookahead(*components))
+
+    def lookbehind(self, *components: ComponentLike) -> Builder:
+        """``(?<=...)``."""
+        return self._add(Lookbehind(*components))
+
+    def negative_lookbehind(self, *components: ComponentLike) -> Builder:
+        """``(?<!...)``."""
+        return self._add(NegativeLookbehind(*components))
+
+    # -- quantifiers (apply to the last element) -------------------------------------
+
+    def zero_or_more(self, *, lazy: bool = False) -> Builder:
+        """``*`` on the last element."""
+        return self._quantify(lambda c: ZeroOrMore(c, lazy=lazy))
+
+    def one_or_more(self, *, lazy: bool = False) -> Builder:
+        """``+`` on the last element."""
+        return self._quantify(lambda c: OneOrMore(c, lazy=lazy))
+
+    def optional(self, *, lazy: bool = False) -> Builder:
+        """``?`` on the last element."""
+        return self._quantify(lambda c: Optional(c, lazy=lazy))
+
+    def repeat(self, min: int, max: Any = _UNSET, *, lazy: bool = False) -> Builder:
+        """``{min}`` or ``{min,max}`` on the last element (``max=None``: no limit)."""
+        upper = min if max is _UNSET else max
+        return self._quantify(lambda c: Repeat(c, min=min, max=upper, lazy=lazy))
+
+    def times(self, n: int) -> Builder:
+        """Exactly ``n`` times."""
+        return self.repeat(n)
+
+    def at_least(self, n: int) -> Builder:
+        """``n`` or more times."""
+        return self.repeat(n, None)
+
+    def between(self, low: int, high: int) -> Builder:
+        """``low`` to ``high`` times."""
+        return self.repeat(low, high)
+
+    # -- flags and output ------------------------------------------------------------
+
+    def ignore_case(self) -> Builder:
+        """Case-insensitive matching."""
+        self._flags |= re.IGNORECASE
         return self
 
-    def repeat(self, min: int = 0, max: Optional[int] = None) -> "Builder":
-        """Apply repeat {min,max} quantifier to last component."""
-        if not self._components:
-            raise ValueError("No component to quantify")
-        last = self._components.pop()
-        self._components.append(Repeat(last, min=min, max=max))
+    def multiline(self) -> Builder:
+        """``^``/``$`` match at line breaks."""
+        self._flags |= re.MULTILINE
         return self
 
-    def either(self, *components: Component) -> "Builder":
-        """Add alternation (a|b|c)."""
-        if len(components) < 2:
-            raise ValueError("Either requires at least 2 components")
-        self._components.append(Either(*components))
-        return self
-
-    def lookahead(self, component: Component) -> "Builder":
-        """Add positive lookahead (?= ... )."""
-        self._components.append(Lookahead(component))
-        return self
-
-    def negative_lookahead(self, component: Component) -> "Builder":
-        """Add negative lookahead (?! ... )."""
-        self._components.append(NegativeLookahead(component))
-        return self
-
-    def lookbehind(self, component: Component) -> "Builder":
-        """Add positive lookbehind (?<= ... )."""
-        self._components.append(Lookbehind(component))
-        return self
-
-    def negative_lookbehind(self, component: Component) -> "Builder":
-        """Add negative lookbehind (?<! ... )."""
-        self._components.append(NegativeLookbehind(component))
+    def dotall(self) -> Builder:
+        """``.`` matches newlines."""
+        self._flags |= re.DOTALL
         return self
 
     def build(self) -> Regex:
-        """Build and return a Regex instance."""
-        return Regex(*self._components)
+        """Return the finished :class:`Regex`."""
+        return Regex(*self._components, flags=self._flags)
 
-    def __str__(self) -> str:
-        """Return the pattern string."""
+    def compile(self, flags: int = 0) -> Pattern[_Text]:
+        """Shortcut for ``build().compile()``."""
+        return self.build().compile(flags)
+
+    def __str__(self) -> _Text:
         return self.build().build()
+
+    def __repr__(self) -> _Text:
+        return f"Builder({self.build().build()!r})"
+
+
+def R() -> Builder:
+    """Start a new :class:`Builder`."""
+    return Builder()
