@@ -1,399 +1,265 @@
 # regex-recipes
 
-A fluent, composable API for building regular expressions in Python. Say goodbye to cryptic regex strings and hello to readable, maintainable pattern building.
+**Readable, tested regular expressions for Python, ready to export to any language.**
 
-## Overview
+[![PyPI](https://img.shields.io/pypi/v/regex-recipes)](https://pypi.org/project/regex-recipes/)
+[![Python](https://img.shields.io/pypi/pyversions/regex-recipes)](https://pypi.org/project/regex-recipes/)
+[![CI](https://github.com/adityavkulkarni/regex-recipes/actions/workflows/ci.yml/badge.svg)](https://github.com/adityavkulkarni/regex-recipes/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-`regex-recipes` provides a Pythonic, object-oriented approach to constructing regular expressions. Instead of writing complex regex strings, you can use an intuitive builder API that makes your patterns clear and self-documenting.
+regex-recipes gives you:
 
-```python
-from regex_recipes import Regex, Str, Digit, WordChar, Range
+- **52 ready-made patterns** for emails, URLs, IP addresses, UUIDs, dates, semver, phone numbers and more, each tested against the official spec or standard-library parser.
+- **A builder** that composes patterns from named parts instead of cryptic strings.
+- **Plain-English explanations** of any pattern.
+- **Export to 7 regex flavors**: JavaScript/TypeScript, Go, Java/Kotlin, C#/.NET, PHP/PCRE, Rust and Python.
 
-# Build an email pattern with readable, composable components
-email = Regex(
-    WordChar().one_or_more(),          # username
-    Str("@"),
-    WordChar().one_or_more(),          # domain
-    Str("."),
-    Range("a", "z").one_or_more()      # TLD
-).ignore_case()
+It has no dependencies and full type hints, and runs on Python 3.9+.
 
-# Use it like a standard regex
-email.match("user@example.com")  # ✓ Matches
+```pycon
+>>> from regex_recipes import recipes
+>>> recipes.email.is_valid("ada@example.com")
+True
+>>> recipes.ipv4.extract("from 10.0.0.1 to 10.0.0.2, not 300.1.1.1")
+['10.0.0.1', '10.0.0.2']
+>>> recipes.semver.fullmatch("1.4.2-rc.1").group("prerelease")
+'rc.1'
+>>> print(recipes.uuid.to("javascript"))
+/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/
+
 ```
 
-## Features
+You don't need to write Python to use it. The command-line tool works with any language:
 
-- **Fluent API**: Chain methods for readable pattern construction
-- **Composable Components**: Combine primitives into complex patterns
-- **Type-Safe**: Full type hints for IDE support and runtime checking
-- **Intuitive Syntax**: Use `+` for concatenation, `|` for alternation
-- **Operator Overloading**: Natural Python expressions for regex composition
-- **Pattern Reusability**: Build components once, use them anywhere
-- **No Dependencies**: Pure Python implementation
-- **Comprehensive Coverage**: Support for character classes, quantifiers, anchors, groups, and lookarounds
-
-## Installation
-
-Install from PyPI:
-
-```bash
-pip install regex-recipes
+```console
+$ regex-recipes show hex_color --flavor go
+#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{4}|[0-9a-fA-F]{3})
+$ regex-recipes range 0 255 --flavor js
+/(?:1[0-9]{2}|2[0-4][0-9]|25[0-5]|[1-9][0-9]|[0-9])/
+$ regex-recipes test ipv4 192.168.0.1 300.1.1.1
+match     192.168.0.1
+no match  300.1.1.1
 ```
 
-Or install with development dependencies:
+## Why regex-recipes?
 
-```bash
-pip install regex-recipes[dev]
+- **Correct, and checked against an authority.** Every recipe has examples and counterexamples.
+  - **Checked against an authority.** Where an authority exists, property-based tests check the recipe agrees with it on thousands of generated inputs: Python's `ipaddress`, the WHATWG email regex browsers use, the semver.org regex, `json.loads`, `float()`, `uuid` and `datetime`.
+  - **Run in real engines.** CI exports every recipe and runs it in the real Node.js, Go, Java, PHP and .NET regex engines to confirm they match exactly what Python matches.
+- **Readable.** Build patterns from named parts. `.explain()` turns any pattern into a plain-English outline.
+- **Portable.** Write a pattern once, then get the right syntax for each language: named groups, end-of-string anchors and flags differ between engines. If an engine can't express something (Go has no lookbehind), you get a clear error instead of a silently wrong pattern.
+- **Fast and safe.**
+  - **Keyword lists:** they compile to prefix trees. In our benchmark, finding 5,000 keywords took **4.7 ms instead of 764 ms**.
+  - **Searching:** text that lacks a character every match needs is skipped without running the regex. That made checking log lines for email addresses about **10× faster** than the same pattern through `re`.
+  - **Validation:** recipes check strings **3–6× faster** than parsing them with `ipaddress`, `uuid` or `json`.
+  - **Backtracking:** recipes avoid catastrophic backtracking. A popular email regex takes 478 ms on a 25-character hostile input; `recipes.email` takes 0.24 µs.
+
+## Install
+
+```console
+pip install regex-recipes          # library + CLI
+pipx install regex-recipes         # just the CLI, isolated
+uv add regex-recipes               # in a uv project
 ```
 
-## Quick Start
+## Quick start
 
-### Basic Literals
+### 1. Use a recipe
 
-```python
-from regex_recipes import Regex, Str
+```pycon
+>>> from regex_recipes import recipes
+>>> recipes.credit_card.fullmatch("378282246310005").lastgroup   # which brand?
+'amex'
+>>> strong = recipes.password(min_length=12, symbol=True)          # configurable recipes
+>>> strong.is_valid("Correct-Horse-9"), strong.is_valid("password123")
+(True, False)
+>>> [r.name for r in recipes.search("ip")][:4]
+['ipv4', 'ipv4_cidr', 'ipv6', 'ipv6_cidr']
 
-pattern = Regex(Str("hello"))
-pattern.match("hello")      # Match object
-pattern.match("goodbye")    # None
 ```
 
-### Concatenation
+When you search text, recipes only report standalone matches.
+- `ipv4` finds nothing inside `300.1.1.1`, where a plain regex reports `0.1.1.1`.
+- `url` leaves out a sentence's closing `.` or `)`.
 
-```python
-from regex_recipes import Regex, Str, Digit, WordChar
+```pycon
+>>> recipes.url.extract("Docs: https://example.com/guide. (Or https://en.wikipedia.org/wiki/Regex_(disambiguation))")
+['https://example.com/guide', 'https://en.wikipedia.org/wiki/Regex_(disambiguation)']
+>>> recipes.semver.extract("upgrade from v1.9.0 to v2.0.0-rc.1")
+['1.9.0', '2.0.0-rc.1']
 
-# Using direct composition
-pattern = Regex(Str("User"), Digit().one_or_more())
-# Equivalent to: r"User\d+"
-
-# Or use the + operator
-pattern = Str("hello") + Str(" ") + WordChar().one_or_more()
-# Equivalent to: r"hello \w+"
 ```
 
-### Alternation
+`.pattern`, `.to()` and `.compile()` give the bare pattern, for validating and composing. `.standalone()` gives the search pattern, which you can export too.
 
-```python
-from regex_recipes import Str
+Browse all 52 in [RECIPES.md](RECIPES.md), or run `regex-recipes list`.
 
-# Using the | operator
-pattern = Str("cat") | Str("dog") | Str("bird")
-# Equivalent to: r"(?:cat|dog|bird)"
+### 2. Build your own pattern
+
+Plain strings are matched literally; components describe everything else.
+
+```pycon
+>>> from regex_recipes import Regex, Digit, NamedGroup, Optional
+>>> price = Regex(
+...     "$",
+...     NamedGroup("dollars", Digit().one_or_more()),
+...     Optional(".", NamedGroup("cents", Digit().times(2))),
+... )
+>>> price.pattern
+'\\$(?P<dollars>\\d+)(?:\\.(?P<cents>\\d{2}))?'
+>>> price.search("Total: $42.50 due").groupdict()
+{'dollars': '42', 'cents': '50'}
+
 ```
 
-## Core Components
+Recipes are building blocks too. This example uses `iso_date` twice, renaming its groups so the names don't clash:
 
-### Character Classes
+```pycon
+>>> period = Regex(recipes.iso_date.prefix_names("start_"), "/", recipes.iso_date.prefix_names("end_"))
+>>> m = period.fullmatch("2024-01-01/2024-12-31")
+>>> m.group("start_year"), m.group("end_month")
+('2024', '12')
 
-```python
-from regex_recipes import (
-    Digit,              # \d
-    WordChar,           # \w (letters, digits, underscore)
-    Whitespace,         # \s
-    AllChars,           # .
-    CharSet,            # [abc]
-    Range,              # [a-z]
-)
-
-# Single digit
-pattern = Digit()
-
-# Any word character
-pattern = WordChar()
-
-# Custom character set
-pattern = CharSet("aeiou")  # Vowels
-
-# Character range
-pattern = Range("a", "z")   # Lowercase letters
-pattern = Range("A", "Z")   # Uppercase letters
-pattern = Range("0", "9")   # Digits (same as Digit())
 ```
 
-### Quantifiers
+### 3. Explain it
 
-```python
-from regex_recipes import Digit
+```pycon
+>>> print(price.explain())
+- the character "$"
+- captured as "dollars":
+  - a digit, one or more times
+- optional:
+  - the character "."
+  - captured as "cents":
+    - a digit, exactly 2 times
 
-digit = Digit()
-
-# Exactly one (default)
-digit.repeat(1)
-
-# Zero or more: *
-digit.zero_or_more()
-
-# One or more: +
-digit.one_or_more()
-
-# Optional (zero or one): ?
-digit.optional()
-
-# Exact count: {n}
-digit.repeat(3)  # \d{3}
-
-# Range: {n,m}
-digit.repeat(2, 5)  # \d{2,5}
-
-# At least n: {n,}
-digit.repeat(3, None)  # \d{3,}
 ```
 
-### Groups & Captures
+### 4. Export it
 
-```python
-from regex_recipes import Group, NonCapturingGroup, NamedGroup, Digit
+```pycon
+>>> print(price.to("javascript"))
+/\$(?<dollars>\d+)(?:\.(?<cents>\d{2}))?/
+>>> print(price.to("go"))
+\$(?P<dollars>\d+)(?:\.(?P<cents>\d{2}))?
+>>> print(price.to_code("csharp"))
+using System.Text.RegularExpressions;
+<BLANKLINE>
+var pattern = new Regex(@"\$(?<dollars>\d+)(?:\.(?<cents>\d{2}))?");
 
-# Capturing group
-group = Group(Digit().repeat(3))
-# Equivalent to: (\d{3})
-
-# Non-capturing group
-group = NonCapturingGroup(Digit().repeat(3))
-# Equivalent to: (?:\d{3})
-
-# Named capturing group
-group = NamedGroup("areacode", Digit().repeat(3))
-# Equivalent to: (?P<areacode>\d{3})
 ```
 
-### Anchors
+`.to_code()` produces a ready-to-paste snippet for Python, JavaScript, PHP, Java, C#, Go and Rust.
 
-```python
-from regex_recipes import StartOfLine, EndOfLine, WordBoundary, Str
+## Building blocks
 
-# Start of line: ^
-pattern = StartOfLine() + Str("hello")
+| You want | Write | Becomes |
+|---|---|---|
+| literal text | `"a.b"` or `Str("a.b")` | `a\.b` |
+| a digit / word char / space | `Digit()`, `WordChar()`, `Whitespace()` | `\d`, `\w`, `\s` |
+| ASCII letters, `[0-9]`, hex | `Letter()`, `AsciiDigit()`, `HexDigit()` | `[a-zA-Z]`, `[0-9]`, `[0-9a-fA-F]` |
+| any of some characters | `CharSet("aeiou")`, `Range("a", "f")` | `[aeiou]`, `[a-f]` |
+| combine or negate classes | `Letter() \| Digit() \| "_"`, `~CharSet("aeiou")` | `[a-zA-Z\d_]`, `[^aeiou]` |
+| any character | `AnyChar()` | `.` |
+| repetition | `.one_or_more()`, `.zero_or_more()`, `.optional()` | `+`, `*`, `?` |
+| counts | `.times(3)`, `.between(2, 5)`, `.at_least(2)`, `.at_most(4)` | `{3}`, `{2,5}`, `{2,}`, `{0,4}` |
+| as few as possible | `.one_or_more(lazy=True)` | `+?` |
+| alternatives | `a \| b`, `Either(a, b)`, `OneOf("cat", "dog", ...)` | `(?:a\|b)` |
+| a number range | `NumberRange(0, 255)`, `NumberRange(1, 12, width=2)` | `(?:25[0-5]\|...)` |
+| groups | `Group(...)`, `NamedGroup("year", ...)`, `.capture("year")` | `(...)`, `(?P<year>...)` |
+| same text again | `BackRef(1)`, `BackRef("quote")` | `\1`, `(?P=quote)` |
+| anchors | `StartOfString()`, `EndOfString()`, `WordBoundary()` | `\A`, `\Z`, `\b` |
+| lookarounds | `.followed_by(x)`, `.not_preceded_by(x)`, `Lookahead(x)` | `(?=x)`, `(?<!x)` |
+| not part of a longer word | `x.standalone()`, also when `x` starts with punctuation | `(?:(?<!\w)\|(?!\w))x...` |
+| hand-written regex | `Raw(r"\d+(?:\.\d+)?")` | as written |
+| flags | `.ignore_case()`, `.multiline()`, `.dotall()` | `re.I`, `re.M`, `re.S` |
 
-# End of line: $
-pattern = Str("world") + EndOfLine()
+Every component can match directly (`.search()`, `.fullmatch()`, `.findall()`, `.extract()`, `.sub()`, `.split()`, `.test()`), can be combined with `+` and `|`, and can be explained and exported. Prefer method chains? `R().literal("v").digits().then(".").digits().build()` builds the same patterns.
 
-# Word boundary: \b
-pattern = WordBoundary() + Str("word") + WordBoundary()
+`OneOf` with many words renders as a prefix tree, which matches the same strings, longest first, much faster:
+
+```pycon
+>>> from regex_recipes import OneOf
+>>> Regex(OneOf("cat", "car", "category", "dog", "do", "cow", "cap", "cab")).pattern
+'(?:c(?:a(?:t(?:egory)?|[bpr])|ow)|dog?)'
+
 ```
 
-### Lookarounds
+## Command line
 
-```python
-from regex_recipes import Lookahead, NegativeLookahead, Lookbehind, NegativeLookbehind
-
-# Positive lookahead: (?=...)
-pattern = Lookahead(Str("success"))
-
-# Negative lookahead: (?!...)
-pattern = NegativeLookahead(Str("failure"))
-
-# Positive lookbehind: (?<=...)
-pattern = Lookbehind(Str("after"))
-
-# Negative lookbehind: (?<!...)
-pattern = NegativeLookbehind(Str("before"))
+```console
+$ regex-recipes list                           # browse recipes by category
+$ regex-recipes show email --explain           # pattern, explanation, examples
+$ regex-recipes show semver --code --flavor go # copy-paste Go code
+$ regex-recipes grep ipv4 access.log -o -n     # find IPs in a file (or stdin)
+$ regex-recipes words alpha beta gamma -b      # optimized regex for a word list
+$ regex-recipes flavors                        # supported flavors and their gotchas
 ```
 
-## Regex API
+`python -m regex_recipes ...` works too. Add `--json` to `list` or `show` for machine-readable output.
 
-The `Regex` class wraps your components and provides standard regex methods:
+## Supported flavors
 
-```python
-from regex_recipes import Regex, Digit
+| Flavor | Use for | Notes |
+|---|---|---|
+| `python` | Python `re` | `\d`, `\w` are Unicode-aware by default |
+| `javascript` (`js`, `ts`) | browsers, Node.js, Deno, Bun | exported as a `/pattern/flags` literal; `\d`, `\w` are ASCII-only |
+| `pcre` (`php`, `perl`) | PHP `preg_*`, `grep -P`, Perl, R | |
+| `java` (`kotlin`, `scala`) | `java.util.regex` | group names cannot contain `_` |
+| `dotnet` (`csharp`, `c#`, `powershell`) | `System.Text.RegularExpressions` | |
+| `go` (`golang`, `re2`) | Go `regexp`, RE2 | no lookarounds or backreferences: linear-time guarantee |
+| `rust` | the `regex` crate | no lookarounds or backreferences: linear-time guarantee |
 
-pattern = Regex(Digit().repeat(3), "-", Digit().repeat(4))
+All 51 recipes except `password` export to every flavor. `password` uses lookaheads, which RE2-style engines don't have.
 
-# Match from the beginning
-pattern.match("123-4567")
+## Performance
 
-# Search anywhere in the string
-pattern.search("Call me at 123-4567 today")
+These measurements are from `benchmarks/bench.py` on CPython 3.11 under Windows. Timings vary by about ±30% between runs. The script uses only the standard library, so you can run it yourself. Full output is in [benchmarks/results-py311-windows.md](benchmarks/results-py311-windows.md).
 
-# Match the entire string
-pattern.fullmatch("123-4567")
+| Task | Plain `re` or standard library | regex-recipes |
+|---|---|---|
+| Find 5,000 keywords in 141 KB of text | `"\|".join(words)`: 764 ms | `OneOf(*words)`: **4.7 ms** |
+| Check 50,000 log lines for an email address | same pattern through `re`: 68 ms | `recipes.email.search`: **6.0 ms** |
+| Check 50,000 log lines for a time | same pattern through `re`: 33 ms | `recipes.time_24h.search`: **5.6 ms** |
+| Validate IPv4 addresses | `ipaddress.IPv4Address`: 1.2 µs | `recipes.ipv4.is_valid`: **0.21 µs** |
+| Validate JSON numbers | `json.loads`: 1.2 µs | `recipes.json_number.is_valid`: **0.21 µs** |
+| Validate UUIDs | `uuid.UUID`: 0.65 µs | `recipes.uuid.is_valid`: **0.23 µs** |
+| A 25-character hostile input | a popular email regex: 478 ms | `recipes.email.is_valid`: **0.24 µs** |
 
-# Find all matches
-pattern.findall("123-4567 and 987-6543")
+The speed comes from three things:
 
-# Replace matches
-pattern.sub("XXX-XXXX", "Call 123-4567 now")
+- **Better patterns.** A keyword list compiles to a prefix tree, so the engine follows one branch instead of trying thousands of alternatives.
+- **Skipping text that can't match.**
+  - Every email address contains `@`, so a line without one can't match, and Python's `in` checks that at memory speed. grep uses the same trick.
+  - regex-recipes works out this required text from the pattern itself, for every pattern you build, not just the recipes.
+- **No catastrophic backtracking.** Recipes avoid nested quantifiers that can take exponential time on hostile input.
 
-# Get the compiled pattern string
-pattern.pattern  # r"\d{3}-\d{4}"
+It isn't always faster:
 
-# Flags
-pattern.ignore_case()
-pattern.multiline()
-pattern.dotall()
-```
+- **Matching runs in Python's `re` engine.** Each call through regex-recipes costs about 40 ns more than calling a compiled pattern directly.
+- **Patterns that start with fixed text.** `re` already scans ahead for text like `https?://`, so for these `recipe.search` takes about 0.15 µs per line instead of 0.06 µs.
+- **Pulling IPv4 addresses out of a 1.8 MB log** takes 1.3 times as long as `\b(?:\d{1,3}\.){3}\d{1,3}\b`. The extra time buys the standalone checks; that regex also returned 2,000 invalid addresses such as `330.77.202.24`.
 
-## Real-World Examples
+For raw speed in a tight loop, call `.compile()` once and use the `re.Pattern` it returns.
 
-### Email Validation
+A regex checks format, not meaning: `recipes.iso_date` accepts `2023-02-31`. Use a parser when you need real dates or reachable addresses.
 
-```python
-from regex_recipes import Regex, WordChar, Str, Range
+## Upgrading from 0.1
 
-email = Regex(
-    WordChar().one_or_more(),          # Local part
-    Str("@"),
-    WordChar().one_or_more(),          # Domain
-    Str("."),
-    Range("a", "z").one_or_more()      # TLD
-).ignore_case()
+0.2 fixes several patterns that silently matched the wrong text. Most code keeps working; check these:
 
-assert email.match("user@example.com")
-```
+- **`repeat(n)` now means exactly `n`** (`{n}`), as the 0.1 README documented. In 0.1 it produced `{n,}`. Use `.at_least(n)` or `repeat(n, None)` for "n or more".
+- **Quantifiers on multi-character text repeat the whole text.** `Str("ab").one_or_more()` is now `(?:ab)+`; it was `ab+`.
+- **Plain strings work everywhere a component does,** as in `Regex(Digit(), "-", Digit())`.
+- **`Regex` is a component.** You can nest it, quantify it and combine it with `+` and `|`.
 
-### Phone Number Formatting
-
-```python
-from regex_recipes import Regex, Digit, Str, Group, NamedGroup
-
-phone = Regex(
-    Str("("),
-    NamedGroup("area", Digit().repeat(3)),
-    Str(")"),
-    NamedGroup("exchange", Digit().repeat(3)),
-    Str("-"),
-    NamedGroup("line", Digit().repeat(4))
-)
-
-assert phone.fullmatch("(555)123-4567")
-```
-
-### URL Pattern
-
-```python
-from regex_recipes import Regex, Str, Range, WordChar, AllChars
-
-url = Regex(
-    Str("http") + (Str("s")).optional(),  # https or http
-    Str("://"),
-    WordChar().one_or_more(),             # Domain
-    Str("."),
-    Range("a", "z").one_or_more(),        # TLD
-    (Str("/") + AllChars().zero_or_more()).optional()  # Optional path
-).ignore_case()
-
-assert url.match("https://example.com/path")
-```
-
-### Hex Color Code
-
-```python
-from regex_recipes import Regex, Str, Range, CharSet
-
-hex_color = Regex(
-    Str("#"),
-    CharSet("0123456789ABCDEFabcdef").repeat(6)
-)
-
-assert hex_color.fullmatch("#FF5733")
-```
-
-## Builder API
-
-For more complex patterns, use the fluent `Builder` class:
-
-```python
-from regex_recipes import Builder
-
-password = (Builder()
-    .digit().one_or_more()              # At least one digit
-    .raw(r"[A-Z]").one_or_more()        # At least one uppercase
-    .raw(r"[a-z]").one_or_more()        # At least one lowercase
-    .raw(r"[!@#$%^&*]").one_or_more()   # At least one special char
-    .build())
-```
-
-## API Reference
-
-### Component Base Methods
-
-All components inherit from `Component` and support:
-
-- `build()` → `str`: Generate the regex pattern string
-- `__str__()` → `str`: Same as `build()`
-- `__add__(other)` → `Sequence`: Concatenate components
-- `__or__(other)` → `Either`: Create alternation
-- `zero_or_more()` → `ZeroOrMore`: Match 0+ times (*)
-- `one_or_more()` → `OneOrMore`: Match 1+ times (+)
-- `optional()` → `Optional`: Match 0-1 times (?)
-- `repeat(n, m=None)` → `Repeat`: Match n to m times
-
-### Regex Methods
-
-- `match(string)` → `Match | None`: Match at start of string
-- `search(string)` → `Match | None`: Search anywhere
-- `fullmatch(string)` → `Match | None`: Match entire string
-- `findall(string)` → `list[Any]`: Find all matches
-- `sub(repl, string)` → `str`: Replace all matches
-- `split(string)` → `list[str]`: Split by pattern
-- `ignore_case()` → `Regex`: Case-insensitive flag
-- `multiline()` → `Regex`: Multiline mode
-- `dotall()` → `Regex`: Dot matches newlines
-- `pattern` → `str`: Get the regex pattern string
-
-## Testing
-
-Run the test suite:
-
-```bash
-pytest tests/
-```
-
-With coverage:
-
-```bash
-pytest --cov=regex_recipes tests/
-```
-
-## Development
-
-### Setup
-
-```bash
-git clone https://github.com/adityavkulkarni/regex-recipes.git
-cd regex-recipes
-pip install -e ".[dev]"
-```
-
-### Code Quality
-
-```bash
-# Format code
-black .
-
-# Lint
-ruff check .
-
-# Type checking
-mypy regex_recipes/
-```
+The full list is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Contributing
 
-Contributions are welcome! Please feel free to submit pull requests or open issues for bugs and feature requests.
+New recipes are the most useful contribution. A recipe is about 20 lines: a pattern, examples, counterexamples and a reference. See [CONTRIBUTING.md](CONTRIBUTING.md). Bug reports and ideas are welcome in [issues](https://github.com/adityavkulkarni/regex-recipes/issues).
 
 ## License
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
-
-## Changelog
-
-### v0.1.0 (Initial Release)
-
-- Initial release with core components
-- Fluent builder API
-- Support for character classes, quantifiers, groups, and lookarounds
-- Type hints and comprehensive documentation
-
-## Inspiration
-
-This library is inspired by similar fluent regex builders in other languages:
-- JavaScript: [XRegExp](http://xregexp.com/)
-- Java: [RegexBuilder](https://github.com/Kag0/RegexBuilder)
-- Rust: [regex](https://docs.rs/regex/latest/regex/)
-
-## Support
-
-For questions, issues, or suggestions, please visit the [GitHub Issues](https://github.com/adityavkulkarni/regex-recipes/issues) page.
+[MIT](LICENSE) © Aditya Kulkarni

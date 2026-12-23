@@ -120,6 +120,7 @@ def bench_validation(n: int, r: int) -> None:
     print("|---|---|---:|---:|---:|---:|")
     for name, inputs, recipe, stdlib, stdlib_name in cases:
         fullmatch = recipe.compile().fullmatch
+
         def per_item(check: Callable[[str], object], items: List[str] = inputs) -> float:
             return measure(lambda: [check(s) for s in items], n // 5, r) / len(items)
 
@@ -164,6 +165,70 @@ def bench_keywords(r: int) -> None:
     )
 
 
+def bench_extract(r: int) -> None:
+    """Pull IPv4 addresses out of a 2 MB log: a common hand-written regex vs the recipe."""
+    rng = random.Random(7)
+    words = ["GET", "/api/v1/users", "HTTP/1.1", "200", "user=alice", "latency=35ms", "ok"]
+    lines = []
+    for i in range(20_000):
+        octets = [str(rng.randint(0, 255)) for _ in range(4)]
+        if i % 10 == 0:
+            octets[0] = str(rng.randint(256, 999))  # invalid: one in ten addresses
+        ip = ".".join(octets)
+        lines.append(" ".join(rng.choice(words) for _ in range(8)) + f" from {ip} done")
+    text = "\n".join(lines)
+    naive = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+    found_naive = naive.findall(text)
+    found_recipe = recipes.ipv4.extract(text)
+    rows = [
+        (
+            f"`\\b(?:\\d{{1,3}}\\.){{3}}\\d{{1,3}}\\b`: {len(found_naive)} hits",
+            measure(lambda: naive.findall(text), 3, r),
+        ),
+        (
+            f"`recipes.ipv4.extract`: {len(found_recipe)} hits",
+            measure(lambda: recipes.ipv4.extract(text), 3, r),
+        ),
+    ]
+    report(f"Extract IPv4 addresses from a {len(text) / 1e6:.1f} MB log", rows)
+    wrong = [ip for ip in found_naive if not recipes.ipv4.is_valid(ip)]
+    print(
+        f"\nThe hand-written regex also returned {len(wrong)} invalid addresses "
+        f"(e.g. {wrong[0]!r}); the recipe returned only valid ones, and no fragments of "
+        "the invalid ones."
+    )
+    assert all(recipes.ipv4.is_valid(ip) for ip in found_recipe)
+
+
+def bench_lines(r: int) -> None:
+    """Check each line of a log: the recipe vs the same pattern compiled with re."""
+    rng = random.Random(3)
+    words = [
+        "GET",
+        "/api/v1/users",
+        "HTTP/1.1",
+        "200",
+        "user=alice",
+        "ok",
+        "10.0.0.7",
+        "2024-05-01",
+    ]
+    lines = [
+        " ".join(rng.choice(words) for _ in range(12))
+        + (" contact bob@example.com at 10:30" if i % 50 == 0 else "")
+        for i in range(50_000)
+    ]
+    print(f"\n### Check each of {len(lines):,} log lines (2% contain an email and a time)\n")
+    print("| recipe | `re.compile(recipe.pattern).search` | `recipe.search` | faster by |")
+    print("|---|---:|---:|---:|")
+    for name in ("email", "time_24h", "uuid", "iso_date", "ipv4", "url"):
+        recipe = recipes.get(name)
+        plain = re.compile(recipe.pattern)
+        a = measure(lambda p=plain.search: [line for line in lines if p(line)], 1, r)
+        b = measure(lambda p=recipe.search: [line for line in lines if p(line)], 1, r)
+        print(f"| {name} | {human(a)} | {human(b)} | {a / b:.1f}x |")
+
+
 def bench_redos(r: int) -> None:
     """A popular hand-written email regex vs the recipe on a hostile input."""
     popular = re.compile(r"^([a-zA-Z0-9_\-\.]+)+@([a-zA-Z0-9_\-\.]+)\.([a-zA-Z]{2,5})$")
@@ -184,6 +249,8 @@ def main() -> None:
     bench_overhead(n, r)
     bench_validation(n, r)
     bench_keywords(r)
+    bench_extract(r)
+    bench_lines(r)
     bench_redos(r)
 
 
