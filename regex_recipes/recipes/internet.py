@@ -2,7 +2,15 @@
 
 from __future__ import annotations
 
-from regex_recipes.charclass import Alphanumeric, CharSet, HexDigit, Letter, NotWhitespace
+from regex_recipes.charclass import (
+    Alphanumeric,
+    AsciiDigit,
+    CharClass,
+    CharSet,
+    HexDigit,
+    Letter,
+    Whitespace,
+)
 from regex_recipes.core import Component, NamedGroup, OneOf, Optional, Str, ZeroOrMore
 from regex_recipes.numeric import NumberRange
 from regex_recipes.recipes._recipe import Recipe, register
@@ -117,6 +125,7 @@ ipv4 = register(
         title="IPv4 address",
         description="A dotted-decimal IPv4 address such as 192.168.0.1.",
         category=CATEGORY,
+        boundary=AsciiDigit(),  # only refuse matches glued to digits
         examples=["192.168.1.1", "0.0.0.0", "255.255.255.255", "10.0.0.254", "8.8.8.8"],
         counterexamples=["256.1.1.1", "1.2.3", "1.2.3.4.5", "01.2.3.4", "1.2.3.-4", "a.b.c.d"],
         references=["https://www.rfc-editor.org/rfc/rfc3986#section-3.2.2"],
@@ -200,6 +209,7 @@ ipv4_cidr = register(
         title="IPv4 CIDR block",
         description="An IPv4 network in CIDR notation, e.g. 10.0.0.0/8.",
         category=CATEGORY,
+        boundary=AsciiDigit(),  # only refuse matches glued to digits
         examples=["10.0.0.0/8", "192.168.1.0/24", "0.0.0.0/0", "255.255.255.255/32"],
         counterexamples=["10.0.0.0/33", "10.0.0.0", "10.0.0/8", "10.0.0.0/08", "10.0.0.0/"],
         references=["https://www.rfc-editor.org/rfc/rfc4632#section-3.1"],
@@ -256,6 +266,7 @@ port = register(
         title="Port number",
         description="A TCP/UDP port number from 0 to 65535.",
         category=CATEGORY,
+        boundary=AsciiDigit(),  # only refuse matches glued to digits
         examples=["0", "22", "80", "443", "8080", "65535"],
         counterexamples=["65536", "-1", "080", "99999", "http"],
         references=["https://www.rfc-editor.org/rfc/rfc6335#section-6"],
@@ -284,6 +295,19 @@ slug = register(
     )
 )
 
+# A path may contain punctuation but not end with it, so links in prose don't swallow
+# the sentence's "." or ")"; balanced parentheses are kept (Wikipedia-style links).
+_url_char = CharClass(Whitespace(), CharSet('()<>"'), negate=True)
+_url_last_char = CharClass(Whitespace(), CharSet("()<>\".,:;!?'*]}"), negate=True)
+_url_parens = Str("(") + _url_char.zero_or_more() + ")"
+_url_path = (
+    CharSet("/?#")
+    + Optional(
+        ZeroOrMore(OneOf(_url_char, _url_parens)),
+        OneOf(_url_last_char, _url_parens),
+    )
+).labeled("a path, query or fragment (not ending in punctuation)")
+
 url = register(
     Recipe(
         "url",
@@ -299,7 +323,7 @@ url = register(
             ),
         ),
         Optional(":" + NamedGroup("port", NumberRange(0, 65535))),
-        Optional(NamedGroup("path", CharSet("/?#") + NotWhitespace().zero_or_more())),
+        Optional(NamedGroup("path", _url_path)),
         title="Web URL",
         description=(
             "An http or https URL with a domain, IPv4, [IPv6] or localhost host, an optional "
@@ -312,6 +336,8 @@ url = register(
             "https://192.168.0.1/path",
             "https://sub.example.co.uk/a/b.html?q=regex&lang=en",
             "http://[::1]:8080/",
+            "https://en.wikipedia.org/wiki/Python_(programming_language)",
+            "https://example.com/search?q=a,b;c",
         ],
         counterexamples=[
             "ftp://example.com",
@@ -322,6 +348,10 @@ url = register(
             "example.com",
         ],
         references=["https://www.rfc-editor.org/rfc/rfc3986"],
-        notes=["Userinfo (user:pass@host) is not accepted."],
+        notes=[
+            "Userinfo (user:pass@host) is not accepted.",
+            "A URL may not end with . , : ; ! ? ' * ] } or an unbalanced ), so URLs "
+            "extracted from prose leave out the sentence's punctuation.",
+        ],
     )
 )

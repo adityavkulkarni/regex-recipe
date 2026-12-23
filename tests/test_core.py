@@ -5,11 +5,12 @@ from __future__ import annotations
 import re
 
 import pytest
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from regex_recipes import (
     AllChars,
+    AnyChar,
     AsciiDigit,
     Atomic,
     BackRef,
@@ -36,6 +37,7 @@ from regex_recipes import (
     Raw,
     Regex,
     Repeat,
+    Standalone,
     StartOfLine,
     StartOfString,
     Str,
@@ -449,3 +451,130 @@ class TestTrieOneOf:
         bounded_trie = Regex(WordBoundary(), OneOf(words, optimize=True), "!")
         bounded_plain = Regex(WordBoundary(), OneOf(words, optimize=False), "!")
         assert bounded_trie.findall(text + "!") == bounded_plain.findall(text + "!")
+
+
+def test_quantifier_classes_accept_sequences():
+    assert str(Optional(".", Digit().times(2))) == r"(?:\.\d{2})?"
+    from regex_recipes import OneOrMore, ZeroOrMore
+
+    assert str(OneOrMore("a", Digit())) == r"(?:a\d)+"
+    assert str(ZeroOrMore("ab", lazy=True)) == "(?:ab)*?"
+    with pytest.raises(ValueError):
+        Optional()
+
+
+class TestStandalone:
+    def test_render(self):
+        assert str(Regex(Standalone(Digit().one_or_more()))) == (
+            r"(?:(?<!\w)|(?!\w))\d+(?:(?!\w)|(?<!\w))"
+        )
+        assert (
+            str(Regex(Standalone(Raw("a|bc")))) == r"(?:(?<!\w)|(?!\w))(?:a|bc)(?:(?!\w)|(?<!\w))"
+        )
+        assert str(Regex(Digit().standalone(AsciiDigit()))).startswith("(?:(?<![0-9])|(?![0-9]))")
+
+    def test_semantics(self):
+        num = Regex(Digit().one_or_more().standalone())
+        assert num.findall("a1 22 b33c 44") == ["22", "44"]
+        money = Regex(Standalone("$", Digit().one_or_more()))
+        assert money.findall("US$5 x$6 $7") == ["$5", "$6", "$7"]
+        # \b...\b misses a match that starts with punctuation after a space:
+        assert Regex(WordBoundary(), "$", Digit().one_or_more()).findall(" $7") == []
+        assert money.findall(" $7") == ["$7"]
+
+    def test_flavors(self):
+        rx = Regex(Standalone("ab"))
+        for flavor in ("javascript", "java", "dotnet", "pcre"):
+            assert "(?<!" in rx.to(flavor)
+        for flavor in ("go", "rust"):
+            with pytest.raises(UnsupportedFeatureError):
+                rx.to(flavor)
+
+    def test_explain(self):
+        text = Regex(Standalone("ab")).explain()
+        assert "not part of a longer run of a word character" in text
+
+
+class TestRequiredLiterals:
+    """Matching skips text that lacks a literal every match needs; the analysis must
+    never claim a literal that some match could lack."""
+
+    @pytest.mark.parametrize(
+        ("rx", "needle"),
+        [
+            (Regex(Digit(), "http", Optional("s"), "://", AnyChar().one_or_more()), "://"),
+            (Regex(Digit().one_or_more(), "@", Digit()), "@"),
+            (Regex(Digit(), Str("ab").times(2), Digit()), "abab"),
+            (Regex(Digit(), CharSet("@"), Digit()), "@"),
+            (Regex(Digit(), Group("a", Digit(), "%")), "%"),
+            (Regex(Digit(), Str("ab").one_or_more()), "ab"),
+        ],
+    )
+    def test_needles(self, rx, needle):
+        assert rx._needle() == needle
+
+    @pytest.mark.parametrize(
+        "rx",
+        [
+            Regex(Optional("@"), Digit()),  # optional
+            Regex(Str("@").zero_or_more()),  # may repeat zero times
+            Regex("a", Lookahead("@")),  # lookarounds consume nothing... and "a" is not rare
+            Regex(Either("@", "#")),  # either one, neither required
+            Regex(Raw("@+")),  # raw syntax is opaque
+            Regex("@", flags=re.IGNORECASE),
+            Regex(Regex("x@").ignore_case(), Digit()),  # scoped case-insensitivity
+            Regex(CharSet("@#")),
+        ],
+    )
+    def test_no_false_needles(self, rx):
+        needle = rx._needle()
+        assert needle is None or needle == "a"
+
+    def test_no_needle_when_the_pattern_starts_with_text(self):
+        # CPython's re already scans ahead for a literal prefix at C speed
+        assert Regex("http", Optional("s"), "://")._needle() is None
+        assert Regex(Group("ab"), Digit(), "@")._needle() is None
+
+    def test_needle_respects_extra_flags(self):
+        rx = Regex(Digit(), "@", Digit())
+        assert rx._needle() == "@" and rx._needle(re.IGNORECASE) is None
+        assert rx.search("1@1", re.IGNORECASE) is not None
+
+    def test_skipping_gives_same_results(self):
+        rx = Regex(NamedGroup("user", WordChar().one_or_more()), "@", WordChar().one_or_more())
+        for text in ["no at sign here", "a@b and c@d", ""]:
+            compiled = rx.compile()
+            assert rx.findall(text) == compiled.findall(text)
+            assert rx.extract(text) == [m.group(0) for m in compiled.finditer(text)]
+            assert rx.sub("X", text) == compiled.sub("X", text)
+            assert rx.subn("X", text) == compiled.subn("X", text)
+            assert rx.split(text) == compiled.split(text)
+            assert list(rx.finditer(text)) == [] or [m.span() for m in rx.finditer(text)] == [
+                m.span() for m in compiled.finditer(text)
+            ]
+            assert (rx.search(text) is None) == (compiled.search(text) is None)
+            assert rx.test(text) == (compiled.search(text) is not None)
+
+    def test_components_use_the_same_fast_path(self):
+        part = Str("@") + Digit()
+        assert part.search("x@1").group(0) == "@1" and part.search("x1") is None
+        assert part.sub("#", "a@1") == "a#" and part.split("a@1b") == ["a", "b"]
+
+
+@settings(max_examples=300, deadline=None)
+@given(
+    parts=st.lists(
+        st.sampled_from(["@", "ab", ".", "x"]).map(Str)
+        | st.sampled_from([Digit(), WordChar(), CharSet("@#")])
+        | st.sampled_from(["@", "ab"]).map(lambda t: Optional(t))
+        | st.sampled_from(["@", "ab"]).map(lambda t: Str(t).one_or_more()),
+        min_size=1,
+        max_size=4,
+    ),
+    text=st.text(alphabet="@ab.x1#_ ", max_size=20),
+)
+def test_needle_never_changes_results(parts, text):
+    rx = Regex(*parts)
+    compiled = rx.compile()
+    assert rx.findall(text) == compiled.findall(text)
+    assert rx.test(text) == (compiled.search(text) is not None)

@@ -64,9 +64,11 @@ _numeric_id = OneOf("0", Range("1", "9") + _digits.zero_or_more()).labeled(
     "a number without leading zeros"
 )
 _ident_char = Alphanumeric() | "-"
+# The alphanumeric form is tried first so that searching text finds all of "0A"
+# rather than stopping at "0"; it needs a letter or hyphen, so it never takes "0" or "01".
 _prerelease_id = OneOf(
-    _numeric_id,
     _digits.zero_or_more() + (Letter() | "-") + _ident_char.zero_or_more(),
+    _numeric_id,
 ).labeled("a pre-release identifier (a number, or letters, digits and hyphens)")
 _build_id = _ident_char.one_or_more().labeled("a build identifier (letters, digits, hyphens)")
 
@@ -86,6 +88,7 @@ semver = register(
             "prerelease, buildmetadata. Equivalent to the official semver.org regex."
         ),
         category=CATEGORY,
+        boundary=AsciiDigit(),  # only refuse matches glued to digits
         examples=[
             "0.0.4",
             "1.2.3",

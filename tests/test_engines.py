@@ -19,6 +19,7 @@ import pytest
 
 from regex_recipes import (
     AllChars,
+    AnyChar,
     BackRef,
     CharSet,
     Digit,
@@ -28,12 +29,15 @@ from regex_recipes import (
     NamedGroup,
     NegativeLookbehind,
     NotDigit,
+    NotWhitespace,
     NumberRange,
     OneOf,
     Regex,
+    Standalone,
     StartOfString,
     Str,
     UnsupportedFeatureError,
+    Whitespace,
     WordChar,
     recipes,
 )
@@ -121,11 +125,24 @@ CORE_CASES: List[Tuple[str, Regex, List[str]]] = [
     ("lazy", Regex(Str("<"), AllChars().one_or_more(lazy=True), Str(">")), ["<a>", "<>"]),
     ("number range", Regex(NumberRange(-300, 7000)), ["-300", "6999", "7001", "-301", "007"]),
     (
+        "standalone",
+        Regex(AnyChar(), Standalone(Digit().one_or_more()), AnyChar()),
+        [" 12 ", "a12 ", " 12a", "$12%", "_1_"],
+    ),
+    (
+        "standalone, punctuation edge",
+        Regex(AnyChar(), Standalone("$", Digit().one_or_more()), AnyChar()),
+        ["S$5 ", " $5x", " $5 "],
+    ),
+    (
         "trie",
         Regex(OneOf(["alpha", "alphabet", "beta", "be", "gamma", "g", "a.b", "a+b"])),
         ["alphabet", "be", "a+b", "a.b", "axb", "alph"],
     ),
 ]
+
+
+_ANYTHING = Whitespace() | NotWhitespace()  # [\s\S]: any character, newlines included
 
 
 def _cases(flavor: str) -> List[Tuple[str, str, str, bool]]:
@@ -138,6 +155,17 @@ def _cases(flavor: str) -> List[Tuple[str, str, str, bool]]:
             continue
         for text in (*recipe.examples, *recipe.counterexamples):
             rows.append((recipe.name, exported, text, recipe.is_valid(text)))
+        # Searching text: "is there a standalone match anywhere?" as a full match of
+        # [\s\S]*?(?:standalone)[\s\S]*, compared with Python's recipe.test().
+        try:
+            anywhere = Regex(
+                _ANYTHING.zero_or_more(lazy=True), recipe.standalone(), _ANYTHING.zero_or_more()
+            ).to(flavor)
+        except UnsupportedFeatureError:
+            continue
+        for ex in (*recipe.examples[:3], *recipe.counterexamples[:3]):
+            for text in (f"see {ex}.", f"x{ex}", f"{ex}0"):
+                rows.append((f"{recipe.name} (search)", anywhere, text, recipe.test(text)))
     for label, rx, inputs in CORE_CASES:
         try:
             exported = rx.to(flavor)

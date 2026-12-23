@@ -16,7 +16,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from regex_recipes import Regex, Str, recipes
+from regex_recipes import CharSet, Regex, Str, recipes
 from regex_recipes.flavors import FLAVORS, UnsupportedFeatureError
 
 ALL = recipes.catalog()
@@ -103,7 +103,8 @@ def test_lookup():
 
 def test_extract_from_text():
     log = "Failed login from 10.0.0.7 and 192.168.1.20; next try 999.1.1.1"
-    assert recipes.ipv4.extract(log) == ["10.0.0.7", "192.168.1.20", "99.1.1.1"]
+    # 999.1.1.1 is not an address, and "99.1.1.1" inside it is not reported
+    assert recipes.ipv4.extract(log) == ["10.0.0.7", "192.168.1.20"]
 
 
 def test_named_groups():
@@ -259,3 +260,104 @@ def test_iso_datetime_and_rfc3339_accept_python_isoformat(moment):
     text = moment.isoformat()
     assert recipes.iso_datetime.is_valid(text), text
     assert recipes.rfc3339.is_valid(text) == (moment.tzinfo is not None), text
+
+
+# --- searching text: standalone matches -------------------------------------------------
+
+
+@pytest.mark.parametrize("recipe", [r for r in recipes.catalog() if r.name != "password"], ids=str)
+def test_examples_are_extracted_whole_from_prose(recipe):
+    for ex in recipe.examples:
+        for text in (f"see {ex} here", f"({ex})", f"{ex}, {ex}.", f"\t{ex}\n"):
+            assert ex in recipe.extract(text), (text, recipe.extract(text))
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "expected"),
+    [
+        (
+            "ipv4",
+            "300.1.1.1 1.2.3.400 1.2.3.4 10.0.0.1, 10.0.0.2.",
+            ["1.2.3.4", "10.0.0.1", "10.0.0.2"],
+        ),
+        ("semver", "released v1.2.3-rc.1 and 2.0.0.", ["1.2.3-rc.1", "2.0.0"]),
+        ("semver", "1.0.0-0A.is.legal", ["1.0.0-0A.is.legal"]),
+        ("iso_date", "2024-01-01T10:30:00Z 2024-13-01 12024-01-01", ["2024-01-01"]),
+        ("time_24h", "at 2024-01-01T10:30:00Z", ["10:30:00"]),
+        ("hex_color", "#fff #fffff #a1b2c3;", ["#fff", "#a1b2c3"]),
+        ("usd_amount", "US$5 and $1,000.50", ["$5", "$1,000.50"]),
+        ("uuid", "x123e4567-e89b-12d3-a456-426614174000", []),
+        ("email", "mailto:ada@example.com, (bob@x.org).", ["ada@example.com", "bob@x.org"]),
+        (
+            "url",
+            "See https://x.org/a. Also (https://en.wikipedia.org/wiki/A_(b)) and [d](https://e.com/f?x=1).",
+            ["https://x.org/a", "https://en.wikipedia.org/wiki/A_(b)", "https://e.com/f?x=1"],
+        ),
+    ],
+)
+def test_search_finds_standalone_matches(name, text, expected):
+    assert recipes.get(name).extract(text) == expected
+
+
+def test_standalone_search_methods_agree():
+    text = "a 300.1.1.1 b 10.0.0.1 c"
+    ip = recipes.ipv4
+    assert ip.search(text).group(0) == "10.0.0.1"
+    assert ip.test(text) and not ip.test("300.1.1.1")
+    assert ip.findall(text) == ["10.0.0.1"]
+    assert [m.group(0) for m in ip.finditer(text)] == ["10.0.0.1"]
+    assert ip.sub("IP", text) == "a 300.1.1.1 b IP c"
+    assert ip.subn("IP", text) == ("a 300.1.1.1 b IP c", 1)
+    assert ip.split(text) == ["a 300.1.1.1 b ", " c"]
+    assert ip.match("10.0.0.1x") is not None and ip.match("10.0.0.12") is not None
+    assert ip.match("10.0.0.256") is None
+    # validation and the bare pattern are unaffected
+    assert ip.is_valid("10.0.0.1") and ip.fullmatch("10.0.0.1")
+    assert ip.compile().search("300.1.1.1").group(0) == "0.1.1.1"
+
+
+def test_standalone_pattern_exports():
+    js = recipes.ipv4.standalone().to("javascript")
+    assert js.startswith("/(?:(?<![0-9])|(?![0-9]))")
+    with pytest.raises(UnsupportedFeatureError):
+        recipes.ipv4.standalone().to("go")
+    assert recipes.ipv4.standalone() is recipes.ipv4.standalone()  # cached
+    loose = recipes.ipv4.standalone(boundary=CharSet("."))
+    assert loose.search("300.1.1.1").group(0) == "300.1.1.1"[2:]  # only '.' is refused now
+
+
+def test_standalone_cache_is_dropped_on_copy():
+    ci = recipes.uuid.with_flags(re.IGNORECASE)
+    assert ci.standalone() is not recipes.uuid.standalone()
+    assert ci.extract("ID 123E4567-E89B-12D3-A456-426614174000") != []
+
+
+_BOUNDARY_TEXT = st.text(alphabet="0123456789abcdefABCDEF.:-_/#$@% ()\n", max_size=60)
+
+
+@pytest.mark.parametrize("recipe", [r for r in recipes.catalog() if r.name != "password"], ids=str)
+@settings(max_examples=60, deadline=None)
+@given(noise=_BOUNDARY_TEXT, which=st.integers(0, 10**6))
+def test_fast_search_equals_inline_standalone_pattern(recipe, noise, which):
+    """Recipe search methods skip the start check inside the regex for speed; they must
+    find exactly what the single exported standalone pattern finds."""
+    sample = (recipe.examples + recipe.counterexamples)[
+        which % len(recipe.examples + recipe.counterexamples)
+    ]
+    cut = which % (len(noise) + 1)
+    text = noise[:cut] + sample + noise[cut:]
+    inline = recipe.standalone().compile()
+    assert [m.span() for m in recipe.finditer(text)] == [m.span() for m in inline.finditer(text)]
+    assert recipe.findall(text) == inline.findall(text)
+    assert recipe.sub("<\\g<0>>", text) == inline.sub("<\\g<0>>", text)
+    assert recipe.subn(lambda m: "#", text, count=1) == inline.subn(lambda m: "#", text, count=1)
+    assert recipe.split(text, maxsplit=2) == inline.split(text, maxsplit=2)
+    first = inline.search(text)
+    assert (recipe.search(text) and recipe.search(text).span()) == (first and first.span())
+    head = inline.match(text)
+    assert (recipe.match(text) and recipe.match(text).span()) == (head and head.span())
+
+
+def test_no_recipe_matches_empty_text():
+    for recipe in recipes.catalog():
+        assert not recipe.is_valid(""), recipe.name

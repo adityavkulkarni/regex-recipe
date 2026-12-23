@@ -58,6 +58,7 @@ __all__ = [
     "Lookbehind",
     "NegativeLookbehind",
     "Labeled",
+    "Standalone",
     "Regex",
 ]
 
@@ -341,6 +342,59 @@ def _check_count(name: str, value: Any) -> int:
 # --------------------------------------------------------------------------------------
 
 
+def _seq_exact(parts: _Seq[Component]) -> _Opt[str]:
+    texts = []
+    for part in parts:
+        exact = part._exact()
+        if exact is None:
+            return None
+        texts.append(exact)
+    return "".join(texts)
+
+
+def _seq_literals(parts: _Seq[Component]) -> List[str]:
+    """Required literals of a sequence; adjacent exact parts are joined ("http" + "://")."""
+    found: List[str] = []
+    run: List[str] = []
+    for part in parts:
+        exact = part._exact()
+        if exact is not None:
+            run.append(exact)
+            continue
+        if run:
+            found.append("".join(run))
+            run = []
+        found.extend(part._literals())
+    if run:
+        found.append("".join(run))
+    return [text for text in found if text]
+
+
+def _leading_text(component: Component) -> str:
+    """Exact text every match starts with ("" if none): CPython's ``re`` already scans
+    ahead for such a prefix at C speed."""
+    parts = component._parts if isinstance(component, (Sequence, Regex, _Container)) else ()
+    if isinstance(component, Regex) and component._flags & re.IGNORECASE:
+        return ""
+    if isinstance(component, _Lookaround):
+        return ""
+    if not parts:
+        return component._exact() or ""
+    out = []
+    for part in parts:
+        exact = part._exact()
+        if exact is None:
+            out.append(_leading_text(part))
+            break
+        out.append(exact)
+    return "".join(out)
+
+
+def _rarity(text: str) -> int:
+    """Rough score of how rarely ``text`` occurs in ordinary text (higher = rarer)."""
+    return sum(1 if ch.isalnum() or ch in " .-_/,\n" else 4 for ch in text)
+
+
 class Component:
     """Base class for every pattern building block.
 
@@ -364,6 +418,17 @@ class Component:
 
     def _kind(self) -> str:
         return _analyze_raw(self._emit(_Ctx()))
+
+    # -- literal analysis: lets matching skip text that cannot contain a match --------
+
+    def _exact(self) -> _Opt[str]:
+        """The exact text this always matches (case-sensitively), or ``None``."""
+        return None
+
+    def _literals(self) -> List[str]:
+        """Strings that appear in every match (case-sensitively)."""
+        exact = self._exact()
+        return [exact] if exact else []
 
     def build(self, flavor: Union[str, Flavor] = "python") -> str:
         """Render the pattern string (Python syntax unless ``flavor`` is given)."""
@@ -459,6 +524,14 @@ class Component:
         """Attach a human-readable description used by :meth:`explain`."""
         return Labeled(self, description)
 
+    def standalone(self, boundary: _Opt[ComponentLike] = None) -> Standalone:
+        """Only match where this isn't glued to a longer word or number.
+
+        ``NumberRange(0, 255).standalone()`` finds ``25`` in ``"25 apples"`` but not
+        in ``"256"``. See :class:`Standalone`.
+        """
+        return Standalone(self, boundary=boundary)
+
     # -- tree transforms -------------------------------------------------------------
 
     def _after_copy(self) -> None:
@@ -530,31 +603,31 @@ class Component:
 
     def match(self, string: str, flags: int = 0) -> _Opt[Match[str]]:
         """Match at the beginning of ``string``."""
-        return self.compile(flags).match(string)
+        return self._as_regex().match(string, flags)
 
     def fullmatch(self, string: str, flags: int = 0) -> _Opt[Match[str]]:
         """Match the whole of ``string``."""
-        return self.compile(flags).fullmatch(string)
+        return self._as_regex().fullmatch(string, flags)
 
     def search(self, string: str, flags: int = 0) -> _Opt[Match[str]]:
         """Find the first match anywhere in ``string``."""
-        return self.compile(flags).search(string)
+        return self._as_regex().search(string, flags)
 
     def test(self, string: str, flags: int = 0) -> bool:
         """``True`` if the pattern matches anywhere in ``string``."""
-        return self.compile(flags).search(string) is not None
+        return self._as_regex().test(string, flags)
 
     def findall(self, string: str, flags: int = 0) -> List[Any]:
         """Like :func:`re.findall` (returns groups when the pattern has groups)."""
-        return self.compile(flags).findall(string)
+        return self._as_regex().findall(string, flags)
 
     def extract(self, string: str, flags: int = 0) -> List[str]:
         """Every whole match in ``string`` as a list of strings (ignores groups)."""
-        return [m.group(0) for m in self.compile(flags).finditer(string)]
+        return self._as_regex().extract(string, flags)
 
     def finditer(self, string: str, flags: int = 0) -> Iterator[Match[str]]:
         """Iterate over all non-overlapping matches."""
-        return self.compile(flags).finditer(string)
+        return self._as_regex().finditer(string, flags)
 
     def sub(
         self,
@@ -564,7 +637,7 @@ class Component:
         flags: int = 0,
     ) -> str:
         """Replace matches with ``repl``."""
-        return self.compile(flags).sub(repl, string, count)
+        return self._as_regex().sub(repl, string, count, flags)
 
     def subn(
         self,
@@ -574,11 +647,11 @@ class Component:
         flags: int = 0,
     ) -> Tuple[str, int]:
         """Replace matches and return ``(new_string, number_of_replacements)``."""
-        return self.compile(flags).subn(repl, string, count)
+        return self._as_regex().subn(repl, string, count, flags)
 
     def split(self, string: str, maxsplit: int = 0, flags: int = 0) -> List[Any]:
         """Split ``string`` by occurrences of the pattern."""
-        return self.compile(flags).split(string, maxsplit)
+        return self._as_regex().split(string, maxsplit, flags)
 
     # -- flags -----------------------------------------------------------------------
 
@@ -667,6 +740,9 @@ class Str(Component):
     def _emit(self, ctx: _Ctx) -> str:
         return escape_literal(self.text, ctx)
 
+    def _exact(self) -> _Opt[str]:
+        return self.text
+
     def _kind(self) -> str:
         return ATOM if len(self.text) == 1 else COMPOUND
 
@@ -728,6 +804,12 @@ class Sequence(Component):
     def _emit(self, ctx: _Ctx) -> str:
         return _join(self._parts, ctx)
 
+    def _exact(self) -> _Opt[str]:
+        return _seq_exact(self._parts)
+
+    def _literals(self) -> List[str]:
+        return _seq_literals(self._parts)
+
     def _kind(self) -> str:
         return _sequence_kind(self._parts)
 
@@ -757,7 +839,14 @@ class Either(Component):
         return list(self._parts)
 
     def _emit(self, ctx: _Ctx) -> str:
-        return "(?:" + "|".join(p._emit(ctx) for p in self._parts) + ")"
+        return "(?:" + self._emit_bare(ctx) + ")"
+
+    def _emit_bare(self, ctx: _Ctx) -> str:
+        """The alternatives without the surrounding group (for use inside a group)."""
+        return "|".join(p._emit(ctx) for p in self._parts)
+
+    def _exact(self) -> _Opt[str]:
+        return self._parts[0]._exact() if len(self._parts) == 1 else None
 
     def _kind(self) -> str:
         return ATOM
@@ -822,6 +911,14 @@ class OneOf(Either):
         if self._words is None:
             return super()._emit(ctx)
         return _trie_pattern(self._words, ctx)
+
+    def _emit_bare(self, ctx: _Ctx) -> str:
+        if self._words is None:
+            return super()._emit_bare(ctx)
+        body = _trie_pattern(self._words, ctx)
+        if body.startswith("(?:") and _skip_group(body, 0) == len(body):
+            return body[3:-1]
+        return body
 
 
 # A trie node maps a character to its child node; the key None marks "a word ends here".
@@ -929,6 +1026,19 @@ class Repeat(Component):
             inner = f"(?:{inner})"
         return inner + self._quantifier()
 
+    def _exact(self) -> _Opt[str]:
+        if self.max == self.min:
+            inner = self._parts[0]._exact()
+            if inner is not None:
+                return inner * self.min
+        return None
+
+    def _literals(self) -> List[str]:
+        if self.min < 1:
+            return []
+        exact = self._exact()
+        return [exact] if exact else self._parts[0]._literals()
+
     def _kind(self) -> str:
         return COMPOUND
 
@@ -969,25 +1079,32 @@ class Repeat(Component):
             child._explain(out, depth + 1)
 
 
-class ZeroOrMore(Repeat):
-    """Zero or more times (``*``)."""
+def _one(components: _Seq[ComponentLike], name: str) -> ComponentLike:
+    if not components:
+        raise ValueError(f"{name} needs at least one component")
+    return components[0] if len(components) == 1 else Sequence(*components)
 
-    def __init__(self, component: ComponentLike, *, lazy: bool = False) -> None:
-        super().__init__(component, 0, None, lazy=lazy)
+
+class ZeroOrMore(Repeat):
+    """Zero or more times (``*``). Several arguments are repeated as one sequence."""
+
+    def __init__(self, *components: ComponentLike, lazy: bool = False) -> None:
+        super().__init__(_one(components, "ZeroOrMore"), 0, None, lazy=lazy)
 
 
 class OneOrMore(Repeat):
-    """One or more times (``+``)."""
+    """One or more times (``+``). Several arguments are repeated as one sequence."""
 
-    def __init__(self, component: ComponentLike, *, lazy: bool = False) -> None:
-        super().__init__(component, 1, None, lazy=lazy)
+    def __init__(self, *components: ComponentLike, lazy: bool = False) -> None:
+        super().__init__(_one(components, "OneOrMore"), 1, None, lazy=lazy)
 
 
 class Optional(Repeat):
-    """Zero or one time (``?``)."""
+    """Zero or one time (``?``). ``Optional(".", Digit().times(2))`` makes the whole
+    sequence optional."""
 
-    def __init__(self, component: ComponentLike, *, lazy: bool = False) -> None:
-        super().__init__(component, 0, 1, lazy=lazy)
+    def __init__(self, *components: ComponentLike, lazy: bool = False) -> None:
+        super().__init__(_one(components, "Optional"), 0, 1, lazy=lazy)
 
 
 # --------------------------------------------------------------------------------------
@@ -1007,7 +1124,19 @@ class _Container(Component):
     def component(self) -> Component:
         return self._parts[0] if len(self._parts) == 1 else Sequence(*self._parts)
 
+    def _exact(self) -> _Opt[str]:
+        return _seq_exact(self._parts)
+
+    def _literals(self) -> List[str]:
+        return _seq_literals(self._parts)
+
     def _body(self, ctx: _Ctx) -> str:
+        if len(self._parts) == 1:
+            inner = self._parts[0]
+            while isinstance(inner, Labeled):
+                inner = inner._parts[0]
+            if isinstance(inner, Either):
+                return inner._emit_bare(ctx)  # (?P<x>a|b) rather than (?P<x>(?:a|b))
         return _join(self._parts, ctx)
 
 
@@ -1189,6 +1318,12 @@ class _Lookaround(_Container):
             raise flavor.unsupported(self._feature)
         return f"{self._open}{self._body(ctx)})"
 
+    def _exact(self) -> _Opt[str]:
+        return None  # consumes nothing
+
+    def _literals(self) -> List[str]:
+        return []
+
     def _kind(self) -> str:
         return ASSERTION
 
@@ -1220,6 +1355,90 @@ class NegativeLookbehind(_Lookaround):
     _open, _feature, _phrase, _behind = "(?<!", "Negative lookbehind", "not preceded by", True
 
 
+class Standalone(_Container):
+    """Match only where the match is not part of a longer word or number.
+
+    The match may not start or end *between* two word characters (letters, digits,
+    ``_``). Unlike ``\\b...\\b`` this works for matches that begin or end with
+    punctuation: ``$5`` is found in ``"US$5"``, and ``1.2.3.4`` is not found in
+    ``"1.2.3.45"``.
+
+    ``boundary`` replaces the word-character class, e.g. ``AsciiDigit()`` to only
+    refuse matches glued to digits. Needs lookbehind, so not available in Go or Rust.
+    """
+
+    def __init__(self, *components: ComponentLike, boundary: _Opt[ComponentLike] = None) -> None:
+        super().__init__(*components)
+        self.boundary: _Opt[Component] = coerce(boundary) if boundary is not None else None
+
+    def _edges(self, ctx: _Ctx) -> Tuple[str, str]:
+        flavor = ctx.flavor
+        if not (flavor.lookbehind and flavor.lookahead):
+            raise flavor.unsupported("Standalone matching (it needs lookbehind)")
+        edge = r"\w" if self.boundary is None else self.boundary._emit(ctx)
+        return f"(?:(?<!{edge})|(?!{edge}))", f"(?:(?!{edge})|(?<!{edge}))"
+
+    def _inner(self, ctx: _Ctx) -> str:
+        body = _join(self._parts, ctx)
+        if _sequence_kind(self._parts) == ALTERNATION:
+            body = f"(?:{body})"
+        return body
+
+    def _emit(self, ctx: _Ctx) -> str:
+        start, end = self._edges(ctx)
+        return start + self._inner(ctx) + end
+
+    def _python_finder(self, flags: int) -> Tuple[Pattern[str], _Opt[Pattern[str]]]:
+        """``(body + end check, start check)`` compiled for Python.
+
+        A leading assertion stops :mod:`re` from scanning ahead for a literal prefix
+        (``http``) or first character, so searching with the start check inline is up to
+        100x slower. The start check only looks at the two characters around the match
+        start, so it can run separately on each candidate; see :func:`standalone_matches`.
+        """
+        ctx = _Ctx(PYTHON, verbose=bool(flags & re.VERBOSE))
+        start, end = self._edges(ctx)
+        body = re.compile(self._inner(ctx) + end, flags)
+        lead = _leading_text(Sequence(*self._parts))
+        edge = r"\w" if self.boundary is None else self.boundary._emit(ctx)
+        if lead and re.fullmatch(edge, lead[0], flags) is None:
+            return body, None  # the first character can never be glued: no start check
+        return body, re.compile(start, flags)
+
+    def _kind(self) -> str:
+        return COMPOUND
+
+    def _explain(self, out: List[str], depth: int, root: bool = False) -> None:
+        what = "a word character" if self.boundary is None else self.boundary._describe()
+        self._explain_wrapper(out, depth, f"not part of a longer run of {what}")
+
+
+def standalone_matches(
+    body: Pattern[str], start: _Opt[Pattern[str]], string: str
+) -> Iterator[Match[str]]:
+    """Matches of ``start + body`` in ``string``, found by searching for ``body`` and
+    checking ``start`` at each candidate. Same results as one combined pattern: when the
+    start check fails at ``i`` the combined pattern can't match at ``i`` either, so the
+    search resumes at ``i + 1``."""
+    if start is None:
+        return body.finditer(string)
+    return _checked_matches(body, start.match, string)
+
+
+def _checked_matches(
+    body: Pattern[str], ok: Callable[[str, int], _Opt[Match[str]]], string: str
+) -> Iterator[Match[str]]:
+    pos = 0
+    while True:
+        for m in body.finditer(string, pos):
+            if m.start() and ok(string, m.start()) is None:
+                pos = m.start() + 1
+                break
+            yield m
+        else:
+            return
+
+
 # --------------------------------------------------------------------------------------
 # Labels
 # --------------------------------------------------------------------------------------
@@ -1237,6 +1456,12 @@ class Labeled(Component):
 
     def _emit(self, ctx: _Ctx) -> str:
         return self._parts[0]._emit(ctx)
+
+    def _exact(self) -> _Opt[str]:
+        return self._parts[0]._exact()
+
+    def _literals(self) -> List[str]:
+        return self._parts[0]._literals()
 
     def _kind(self) -> str:
         return self._parts[0]._kind()
@@ -1275,6 +1500,8 @@ class Regex(Component):
         self._flags = int(flags)
         self._cache: Dict[int, Pattern[str]] = {}
         self._p0: _Opt[Pattern[str]] = None  # compiled with the pattern's own flags
+        self._n0: _Opt[str] = None  # literal every match contains (set with _p0)
+        self._needles: Dict[int, _Opt[str]] = {}
 
     @property
     def components(self) -> List[Component]:
@@ -1289,6 +1516,33 @@ class Regex(Component):
         super()._after_copy()
         self._cache = {}
         self._p0 = None
+        self._n0 = None
+        self._needles = {}
+
+    def _exact(self) -> _Opt[str]:
+        return None if self._flags & re.IGNORECASE else _seq_exact(self._parts)
+
+    def _literals(self) -> List[str]:
+        return [] if self._flags & re.IGNORECASE else _seq_literals(self._parts)
+
+    def _needle(self, flags: int = 0) -> _Opt[str]:
+        """The rarest literal that every match contains, or ``None``.
+
+        Text without it cannot match, and ``needle in text`` runs at memory speed, so
+        searching skips such text without starting the regex engine: the same trick
+        grep uses. Most lines of a log, for example, contain no ``@`` at all.
+        """
+        try:
+            return self._needles[flags]
+        except KeyError:
+            pass
+        needle = None
+        if not (self._flags | flags) & re.IGNORECASE and not _leading_text(self):
+            literals = self._literals()
+            if literals:
+                needle = max(literals, key=_rarity)
+        self._needles[flags] = needle
+        return needle
 
     def _as_regex(self) -> Regex:
         return self
@@ -1353,6 +1607,7 @@ class Regex(Component):
             cached = re.compile(text, combined)
             self._cache[combined] = cached
         if not flags:
+            self._n0 = self._needle(0)
             self._p0 = cached
         return cached
 
@@ -1361,12 +1616,17 @@ class Regex(Component):
         new._flags = self._flags | int(flags)
         return new
 
-    # -- fast paths: skip the cache lookup for the common no-extra-flags call ---------
+    # -- fast paths: skip the cache lookup for the common no-extra-flags call, and skip
+    # -- the regex engine for text that lacks a literal every match needs ------------
 
     def match(self, string: str, flags: int = 0) -> _Opt[Match[str]]:
         p = self._p0
         if p is None or flags:
-            p = self.compile(flags)
+            p, needle = self.compile(flags), self._needle(flags)
+        else:
+            needle = self._n0
+        if needle is not None and needle not in string:
+            return None
         return p.match(string)
 
     def fullmatch(self, string: str, flags: int = 0) -> _Opt[Match[str]]:
@@ -1378,26 +1638,94 @@ class Regex(Component):
     def search(self, string: str, flags: int = 0) -> _Opt[Match[str]]:
         p = self._p0
         if p is None or flags:
-            p = self.compile(flags)
+            p, needle = self.compile(flags), self._needle(flags)
+        else:
+            needle = self._n0
+        if needle is not None and needle not in string:
+            return None
         return p.search(string)
 
     def test(self, string: str, flags: int = 0) -> bool:
         p = self._p0
         if p is None or flags:
-            p = self.compile(flags)
+            p, needle = self.compile(flags), self._needle(flags)
+        else:
+            needle = self._n0
+        if needle is not None and needle not in string:
+            return False
         return p.search(string) is not None
 
     def findall(self, string: str, flags: int = 0) -> List[Any]:
         p = self._p0
         if p is None or flags:
-            p = self.compile(flags)
+            p, needle = self.compile(flags), self._needle(flags)
+        else:
+            needle = self._n0
+        if needle is not None and needle not in string:
+            return []
         return p.findall(string)
 
     def finditer(self, string: str, flags: int = 0) -> Iterator[Match[str]]:
         p = self._p0
         if p is None or flags:
-            p = self.compile(flags)
+            p, needle = self.compile(flags), self._needle(flags)
+        else:
+            needle = self._n0
+        if needle is not None and needle not in string:
+            return iter(())
         return p.finditer(string)
+
+    def extract(self, string: str, flags: int = 0) -> List[str]:
+        p = self._p0
+        if p is None or flags:
+            p, needle = self.compile(flags), self._needle(flags)
+        else:
+            needle = self._n0
+        if needle is not None and needle not in string:
+            return []
+        return [m.group(0) for m in p.finditer(string)]
+
+    def subn(
+        self,
+        repl: Union[str, Callable[[Match[str]], str]],
+        string: str,
+        count: int = 0,
+        flags: int = 0,
+    ) -> Tuple[str, int]:
+        p = self._p0
+        if p is None or flags:
+            p, needle = self.compile(flags), self._needle(flags)
+        else:
+            needle = self._n0
+        if needle is not None and needle not in string:
+            return string, 0
+        return p.subn(repl, string, count)
+
+    def sub(
+        self,
+        repl: Union[str, Callable[[Match[str]], str]],
+        string: str,
+        count: int = 0,
+        flags: int = 0,
+    ) -> str:
+        p = self._p0
+        if p is None or flags:
+            p, needle = self.compile(flags), self._needle(flags)
+        else:
+            needle = self._n0
+        if needle is not None and needle not in string:
+            return string
+        return p.sub(repl, string, count)
+
+    def split(self, string: str, maxsplit: int = 0, flags: int = 0) -> List[Any]:
+        p = self._p0
+        if p is None or flags:
+            p, needle = self.compile(flags), self._needle(flags)
+        else:
+            needle = self._n0
+        if needle is not None and needle not in string:
+            return [string]
+        return p.split(string, maxsplit)
 
     # -- explanation -----------------------------------------------------------------
 

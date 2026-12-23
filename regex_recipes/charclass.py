@@ -137,6 +137,13 @@ class CharClass(Component):
                 body.extend(escape_class_char(ch) for ch in item[1])
         return "[" + ("^" if self._negated else "") + "".join(body) + "]"
 
+    def _exact(self) -> Optional[str]:
+        if not self._negated and len(self._items) == 1:
+            item = self._items[0]
+            if item[0] == "chars" and len(item[1]) == 1:
+                return item[1]
+        return None
+
     def _kind(self) -> str:
         return ATOM
 

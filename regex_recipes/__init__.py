@@ -55,6 +55,7 @@ from regex_recipes.components import (
     Regex,
     Repeat,
     Sequence,
+    Standalone,
     StartOfLine,
     StartOfString,
     Str,
@@ -126,6 +127,7 @@ __all__ = [
     "NegativeLookbehind",
     # Explanation
     "Labeled",
+    "Standalone",
     # Recipes
     "recipes",
     "Recipe",

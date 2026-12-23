@@ -129,8 +129,9 @@ def cmd_show(args: argparse.Namespace) -> int:
 def cmd_test(args: argparse.Namespace) -> int:
     recipe = _recipe_or_exit(args.name)
     texts: List[str] = list(args.text) or [line.rstrip("\r\n") for line in sys.stdin]
-    compiled = recipe.compile(re.IGNORECASE if args.ignore_case else 0)
-    check = compiled.search if args.search else compiled.fullmatch
+    flags = re.IGNORECASE if args.ignore_case else 0
+    fullmatch = recipe.compile(flags).fullmatch
+    check = (lambda text: recipe.search(text, flags)) if args.search else fullmatch
     failures = 0
     for text in texts:
         ok = check(text) is not None
@@ -153,7 +154,7 @@ def _iter_inputs(paths: Sequence[str]) -> Iterable[Tuple[str, IO[str]]]:
 
 def cmd_grep(args: argparse.Namespace) -> int:
     recipe = _recipe_or_exit(args.name)
-    compiled = recipe.compile(re.IGNORECASE if args.ignore_case else 0)
+    flags = re.IGNORECASE if args.ignore_case else 0
     show_names = args.with_filename or len(args.files) > 1
     total = 0
     for name, handle in _iter_inputs(args.files):
@@ -162,11 +163,11 @@ def cmd_grep(args: argparse.Namespace) -> int:
             line = line.rstrip("\r\n")
             prefix = (f"{name}:" if show_names else "") + (f"{number}:" if args.line_number else "")
             if args.only_matching:
-                for match in compiled.finditer(line):
+                for match in recipe.finditer(line, flags):
                     count += 1
                     if not args.count:
                         _print(prefix + match.group(0))
-            elif compiled.search(line):
+            elif recipe.search(line, flags):
                 count += 1
                 if not args.count:
                     _print(prefix + line)
