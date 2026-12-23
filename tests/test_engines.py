@@ -10,6 +10,7 @@ CI and partially on a laptop.
 from __future__ import annotations
 
 import base64
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -184,6 +185,8 @@ def _b64(text: str) -> str:
 def test_exported_patterns_match_like_python(flavor: str, tmp_path: Path) -> None:
     run = ENGINES[flavor]
     if run is None:
+        if os.environ.get("REGEX_RECIPES_REQUIRE_ENGINES"):
+            pytest.fail(f"no {flavor} runtime found, and REGEX_RECIPES_REQUIRE_ENGINES is set")
         pytest.skip(f"no {flavor} runtime installed")
     rows = _cases(flavor)
     cases = tmp_path / "cases.txt"

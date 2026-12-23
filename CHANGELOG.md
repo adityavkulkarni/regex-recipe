@@ -1,0 +1,54 @@
+# Changelog
+
+This project follows [Semantic Versioning](https://semver.org/). Before 1.0, minor versions may change behavior. Each such change is listed under "Changed".
+
+## 0.2.0 (unreleased)
+
+A rewrite. Patterns that 0.1 silently built wrong are now correct, and the library now ships ready-made recipes, export to other languages, explanations and a command-line tool.
+
+### Changed: check these when upgrading
+
+- **`repeat(n)` now matches exactly `n` times** (`{n}`), as documented. 0.1 produced `{n,}`. Use `.at_least(n)` or `repeat(n, None)` for "n or more".
+- **A quantifier on multi-character text applies to all of it.** `Str("ab").one_or_more()` is now `(?:ab)+`; 0.1 produced `ab+`. The same fix applies to `Raw("a|b")` and to sequences.
+- **`Str("   ")` keeps every space.** 0.1 collapsed runs of spaces to one.
+- **`CharSet("[")` and other special characters are escaped correctly** inside classes.
+- **Python 3.9 or newer is required.**
+
+### Added
+
+- **52 recipes** for internet, developer, date and time, number, personal and finance, text and geo formats.
+  - Each recipe has examples, counterexamples and references.
+  - Many are checked against Python's own parsers (`ipaddress`, `uuid`, `json`, `datetime`) or official specs (WHATWG email, semver.org) on thousands of generated inputs.
+  - Browse them in [RECIPES.md](RECIPES.md). Find them with `recipes.search()`, `recipes.get()` and `recipes.catalog()`.
+- **Standalone search.** A recipe searching text skips matches glued to a longer word or number: `ipv4` finds nothing in `300.1.1.1`, and `url` leaves out trailing punctuation. Use `.standalone()` on any pattern, or the `Standalone` component.
+- **Export to 7 flavors** with `.to(flavor)`: Python, JavaScript/TypeScript, PCRE/PHP, Java/Kotlin, .NET/C#, Go/RE2 and Rust.
+  - Named groups, anchors and flags are translated for each engine.
+  - Unsupported features raise `UnsupportedFeatureError` instead of exporting a wrong pattern.
+  - `.to_code(flavor)` produces a copy-paste snippet.
+- **`.explain()`** describes any pattern in plain English.
+- **Command-line tool:** `regex-recipes list | show | test | grep | range | words | flavors`. `python -m regex_recipes` also works.
+- **`NumberRange(lo, hi, width=None)`** matches exactly the integers in a range, with optional zero-padding and negative numbers.
+- **Character-class algebra:** combine classes with `Letter() | Digit() | "_"` and negate with `~CharSet("aeiou")`.
+- **New components:** `Either`, `OneOf`, `Atomic`, `BackRef`, `StartOfString`, `EndOfString`, `NotWordBoundary`, `Labeled` and `Standalone`.
+- **New quantifiers and methods:** `at_least`, `at_most`, `between` and `times`, lazy versions of every quantifier, and the `followed_by` / `preceded_by` family.
+- **Composable patterns.**
+  - Plain strings, `re.Pattern` objects and `Regex` objects all work as components.
+  - `prefix_names()` and `without_captures()` let one pattern with named groups be used twice in a regex.
+- **Matching methods on every component:** `test`, `extract`, `findall`, `finditer`, `sub`, `subn` and `split`.
+- **Full type hints** (`py.typed`). The code passes `mypy --strict`.
+
+### Faster
+
+- **`OneOf` with 8 or more words compiles to a prefix tree.** Finding 5,000 keywords took 4.7 ms instead of 764 ms.
+- **Searching skips text that lacks a literal every match needs**, such as the `@` in an email address. Checking 50,000 log lines for email addresses took 6 ms instead of 68 ms with the same pattern through `re`.
+- **Compiled patterns are cached**, and matching methods take a fast path.
+- **Recipes avoid catastrophic backtracking.**
+
+### Verified
+
+- **Cross-engine checks:** CI runs every exported pattern in Node.js, Go, Java, PHP and .NET and checks that each engine matches exactly what Python matches.
+- **Documentation tests:** README examples, both Python and command-line, run as tests.
+
+## 0.1.0
+
+First release: `Regex`, `Str`, `Digit`, `WordChar`, `CharSet`, `Range` and other basic components, plus a fluent `Builder`.

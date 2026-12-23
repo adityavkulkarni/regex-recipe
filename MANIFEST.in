@@ -1,6 +1,9 @@
-include README.md
-include LICENSE
-include pyproject.toml
+include LICENSE README.md RECIPES.md CHANGELOG.md CONTRIBUTING.md pyproject.toml
 recursive-include regex_recipes *.py py.typed
+recursive-include tests *.py
+recursive-include tests/engines *
+recursive-include scripts *.py
+recursive-include examples *.py
+recursive-include benchmarks *.py *.md
 recursive-exclude * __pycache__
 recursive-exclude * *.py[co]
