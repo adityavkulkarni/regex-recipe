@@ -1,9 +1,12 @@
 """Comprehensive test suite for rexp library."""
 
 import re
+
 import pytest
+
 from regex_recipes import (
     AllChars,
+    Builder,
     CharSet,
     Digit,
     Digits,
@@ -18,18 +21,17 @@ from regex_recipes import (
     NonCapturingGroup,
     OneOrMore,
     Optional,
-    StartOfLine,
+    R,
     Range,
+    Raw,
     Regex,
     Repeat,
+    StartOfLine,
     Str,
-    Raw,
+    Whitespace,
     WordBoundary,
     WordChar,
-    Whitespace,
     ZeroOrMore,
-    Builder,
-    R,
 )
 
 

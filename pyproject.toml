@@ -126,3 +126,4 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F401"]
 "tests/*" = ["B011", "E501"]
+"regex_recipes/recipes/*" = ["E501"]  # catalog data: long descriptions

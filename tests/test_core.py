@@ -152,7 +152,10 @@ class TestQuantifiers:
     def test_lazy(self):
         assert str(AllChars().zero_or_more(lazy=True)) == ".*?"
         assert str(Digit().between(1, 3).lazy()) == r"\d{1,3}?"
-        assert Regex("<", AllChars().one_or_more(lazy=True), ">").extract("<a><b>") == ["<a>", "<b>"]
+        assert Regex("<", AllChars().one_or_more(lazy=True), ">").extract("<a><b>") == [
+            "<a>",
+            "<b>",
+        ]
 
     def test_validation(self):
         with pytest.raises(ValueError):
