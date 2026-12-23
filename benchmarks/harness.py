@@ -20,6 +20,7 @@ import datetime as _dt
 import math
 import platform
 import random
+import re
 import statistics
 import subprocess
 import sys
@@ -91,16 +92,23 @@ def _autorange(fn: Callable[[], Any], target: float) -> Tuple[int, float]:
         number *= 10
 
 
+def _comparable(value: Any) -> Any:
+    """Match objects compare by identity: compare what they matched instead."""
+    if isinstance(value, re.Match):
+        return ("match", value.span(), value.groups())
+    return value
+
+
 def check_results(results: Dict[str, Any], expected: Any = _MISSING) -> Any:
     """Raise ResultMismatch unless every variant returned the same (expected) value."""
     names = list(results)
     first = results[names[0]]
     for name in names[1:]:
-        if results[name] != first:
+        if _comparable(results[name]) != _comparable(first):
             raise ResultMismatch(
                 f"{name} returned {_short(results[name])}, {names[0]} returned {_short(first)}"
             )
-    if expected is not _MISSING and first != expected:
+    if expected is not _MISSING and _comparable(first) != _comparable(expected):
         raise ResultMismatch(f"all variants returned {_short(first)}, expected {_short(expected)}")
     return first
 
