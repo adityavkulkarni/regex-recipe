@@ -410,3 +410,42 @@ class TestBuilder:
     def test_quantify_empty_builder(self):
         with pytest.raises(ValueError):
             R().one_or_more()
+
+
+class TestTrieOneOf:
+    """The prefix-tree rendering must be indistinguishable from plain alternation."""
+
+    def test_renders_compact_trie(self):
+        rx = OneOf("cat", "car", "cab", "category", "dog", "do", "a", "b", optimize=True)
+        assert rx.build() == "(?:ca(?:t(?:egory)?|[br])|dog?|[ab])"
+
+    def test_threshold(self):
+        assert OneOf(*"abcdefg").build() == "(?:a|b|c|d|e|f|g)"
+        assert OneOf(*"abcdefgh").build() == "[abcdefgh]"
+
+    def test_optimize_requires_strings(self):
+        with pytest.raises(ValueError):
+            OneOf("a", Digit(), optimize=True)
+
+    def test_escaping_and_flavors(self):
+        words = ["a.b", "a+b", "a/b", "[x]", "tab\there", "#tag", "a b"]
+        rx = Regex(OneOf(words, optimize=True))
+        for w in words:
+            assert rx.fullmatch(w)
+        assert not rx.fullmatch("axb")
+        assert Regex(OneOf(words, optimize=True)).verbose().fullmatch("a b")
+        assert rx.to("js").startswith("/(?:")
+
+    @given(
+        st.lists(st.text(alphabet="abc.", min_size=0, max_size=5), min_size=1, max_size=12),
+        st.text(alphabet="abc. ", max_size=40),
+    )
+    def test_equivalent_to_plain_alternation(self, words, text):
+        trie = Regex(OneOf(words, optimize=True))
+        plain = Regex(OneOf(words, optimize=False))
+        assert trie.findall(text) == plain.findall(text)
+        for w in [*words, text]:
+            assert bool(trie.fullmatch(w)) == bool(plain.fullmatch(w))
+        bounded_trie = Regex(WordBoundary(), OneOf(words, optimize=True), "!")
+        bounded_plain = Regex(WordBoundary(), OneOf(words, optimize=False), "!")
+        assert bounded_trie.findall(text + "!") == bounded_plain.findall(text + "!")

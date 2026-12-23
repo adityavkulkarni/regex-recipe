@@ -19,6 +19,7 @@ from typing import (
     Match,
     Pattern,
     Tuple,
+    TypeVar,
     Union,
 )
 from typing import Optional as _Opt
@@ -75,6 +76,7 @@ ALTERNATION = "alternation"
 ASSERTION = "assertion"
 
 ComponentLike = Union["Component", str]
+_C = TypeVar("_C", bound="Component")
 
 
 class _Ctx:
@@ -460,14 +462,19 @@ class Component:
     # -- tree transforms -------------------------------------------------------------
 
     def _after_copy(self) -> None:
-        """Hook for subclasses that cache derived state."""
+        """Drop derived state cached on the instance (called on every copy)."""
+        self.__dict__.pop("_regex_cache", None)
+
+    def _clone(self: _C) -> _C:
+        new = copy.copy(self)
+        new._after_copy()
+        return new
 
     def _transform(self, fn: Callable[[Component], Component]) -> Component:
         if not self._parts:
             return fn(self)
-        new = copy.copy(self)
+        new = self._clone()
         new._parts = tuple(p._transform(fn) for p in self._parts)
-        new._after_copy()
         return fn(new)
 
     def without_captures(self) -> Component:
@@ -502,7 +509,13 @@ class Component:
     # -- matching (delegates to a compiled re.Pattern) -------------------------------
 
     def _as_regex(self) -> Regex:
-        return Regex(self)
+        # Components are immutable, so the wrapping Regex (and its compiled pattern) is
+        # cached on the instance; copies drop it in _after_copy().
+        rx: _Opt[Regex] = self.__dict__.get("_regex_cache")
+        if rx is None:
+            rx = Regex(self)
+            self.__dict__["_regex_cache"] = rx
+        return rx
 
     def compile(self, flags: int = 0) -> Pattern[str]:
         """Compile to a :class:`re.Pattern` (cached)."""
@@ -730,10 +743,10 @@ class Either(Component):
 
     def __init__(self, *components: ComponentLike) -> None:
         if len(components) < self._min_options:
-            raise ValueError(f"{type(self).__name__} requires at least 2 options")
+            raise ValueError(f"{type(self).__name__} requires at least {self._min_options} options")
         parts: List[Component] = []
         for comp in _coerce_all(components):
-            if type(comp) is Either:
+            if type(comp) is Either or (isinstance(comp, OneOf) and comp._words is None):
                 parts.extend(comp._parts)
             else:
                 parts.append(comp)
@@ -772,20 +785,93 @@ class OneOf(Either):
 
     Plain strings are matched literally and tried longest first, so
     ``OneOf("cat", "category")`` matches the whole word ``category``.
+
+    With many plain strings (``TRIE_THRESHOLD`` or more, or ``optimize=True``) the
+    options are rendered as a prefix tree: ``ca(?:t(?:egory)?|[br])`` instead of
+    ``category|cat|car|cab``. It matches exactly the same text, in the same
+    longest-first order, but the engine no longer tries every option one by one, which
+    makes searching for thousands of keywords several times faster.
     """
 
     _min_options = 1
+    #: Number of plain-string options from which the prefix-tree rendering is used.
+    TRIE_THRESHOLD = 8
 
-    def __init__(self, *options: Union[ComponentLike, _Seq[str]]) -> None:
+    def __init__(
+        self,
+        *options: Union[ComponentLike, _Seq[str]],
+        optimize: _Opt[bool] = None,
+    ) -> None:
         flat: List[Any] = []
         for opt in options:
             if isinstance(opt, (list, tuple, set, frozenset)):
                 flat.extend(opt)
             else:
                 flat.append(opt)
-        if all(isinstance(o, str) for o in flat):
+        self._words: _Opt[Tuple[str, ...]] = None
+        if flat and all(isinstance(o, str) for o in flat):
             flat = sorted(dict.fromkeys(flat), key=len, reverse=True)
+            use_trie = len(flat) >= self.TRIE_THRESHOLD if optimize is None else optimize
+            if use_trie:
+                self._words = tuple(flat)
+        elif optimize:
+            raise ValueError("optimize=True needs plain-string options")
         super().__init__(*flat)
+
+    def _emit(self, ctx: _Ctx) -> str:
+        if self._words is None:
+            return super()._emit(ctx)
+        return _trie_pattern(self._words, ctx)
+
+
+# A trie node maps a character to its child node; the key None marks "a word ends here".
+_TrieNode = Dict[_Opt[str], Any]
+
+
+def _trie_pattern(words: _Seq[str], ctx: _Ctx) -> str:
+    """Render literal ``words`` as a compact, longest-first prefix-tree pattern."""
+    root: _TrieNode = {}
+    for word in words:
+        node = root
+        for ch in word:
+            node = node.setdefault(ch, {})
+        node[None] = True
+    body = _trie_node(root, ctx)
+    if _analyze_raw(body) == ATOM:
+        return body
+    return f"(?:{body})"
+
+
+def _trie_node(node: _TrieNode, ctx: _Ctx) -> str:
+    branches: List[str] = []
+    singles: List[str] = []
+    for ch in sorted(k for k in node if k is not None):
+        chain = [ch]
+        child = node[ch]
+        while len(child) == 1 and None not in child:  # collapse unary chains
+            ((nxt, child),) = child.items()
+            chain.append(nxt)
+        if len(child) == 1:  # only the end marker: a leaf
+            if len(chain) == 1:
+                singles.append(ch)
+            else:
+                branches.append(escape_literal("".join(chain), ctx))
+        else:
+            branches.append(escape_literal("".join(chain), ctx) + _trie_node(child, ctx))
+    if singles:
+        if len(singles) == 1:
+            branches.append(escape_literal(singles[0], ctx))
+        else:
+            branches.append("[" + "".join(escape_class_char(c) for c in singles) + "]")
+    if not branches:
+        return ""
+    optional = None in node
+    if len(branches) == 1:
+        body = branches[0]
+        if not optional:
+            return body
+        return body + "?" if _analyze_raw(body) == ATOM else f"(?:{body})?"
+    return "(?:" + "|".join(branches) + ")" + ("?" if optional else "")
 
 
 # --------------------------------------------------------------------------------------
@@ -820,7 +906,7 @@ class Repeat(Component):
 
     def lazy(self) -> Repeat:
         """Match as few times as possible (non-greedy)."""
-        new = copy.copy(self)
+        new = self._clone()
         new.is_lazy = True
         return new
 
@@ -1188,6 +1274,7 @@ class Regex(Component):
         self._parts = _flatten_sequence(components)
         self._flags = int(flags)
         self._cache: Dict[int, Pattern[str]] = {}
+        self._p0: _Opt[Pattern[str]] = None  # compiled with the pattern's own flags
 
     @property
     def components(self) -> List[Component]:
@@ -1199,7 +1286,9 @@ class Regex(Component):
         return self._flags
 
     def _after_copy(self) -> None:
+        super()._after_copy()
         self._cache = {}
+        self._p0 = None
 
     def _as_regex(self) -> Regex:
         return self
@@ -1249,7 +1338,13 @@ class Regex(Component):
     # -- compilation -----------------------------------------------------------------
 
     def compile(self, flags: int = 0) -> Pattern[str]:
-        """Compile to a :class:`re.Pattern` (the result is cached per flag set)."""
+        """Compile to a :class:`re.Pattern` (the result is cached per flag set).
+
+        For the tightest loops, keep the returned pattern and call its methods
+        directly: ``check = recipes.ipv4.compile().fullmatch``.
+        """
+        if not flags and self._p0 is not None:
+            return self._p0
         combined = self._flags | flags
         cached = self._cache.get(combined)
         if cached is None:
@@ -1257,13 +1352,52 @@ class Regex(Component):
             text = self._emit_root(_Ctx(PYTHON, verbose=verbose))
             cached = re.compile(text, combined)
             self._cache[combined] = cached
+        if not flags:
+            self._p0 = cached
         return cached
 
     def with_flags(self, flags: int) -> Regex:
-        new = copy.copy(self)
+        new = self._clone()
         new._flags = self._flags | int(flags)
-        new._after_copy()
         return new
+
+    # -- fast paths: skip the cache lookup for the common no-extra-flags call ---------
+
+    def match(self, string: str, flags: int = 0) -> _Opt[Match[str]]:
+        p = self._p0
+        if p is None or flags:
+            p = self.compile(flags)
+        return p.match(string)
+
+    def fullmatch(self, string: str, flags: int = 0) -> _Opt[Match[str]]:
+        p = self._p0
+        if p is None or flags:
+            p = self.compile(flags)
+        return p.fullmatch(string)
+
+    def search(self, string: str, flags: int = 0) -> _Opt[Match[str]]:
+        p = self._p0
+        if p is None or flags:
+            p = self.compile(flags)
+        return p.search(string)
+
+    def test(self, string: str, flags: int = 0) -> bool:
+        p = self._p0
+        if p is None or flags:
+            p = self.compile(flags)
+        return p.search(string) is not None
+
+    def findall(self, string: str, flags: int = 0) -> List[Any]:
+        p = self._p0
+        if p is None or flags:
+            p = self.compile(flags)
+        return p.findall(string)
+
+    def finditer(self, string: str, flags: int = 0) -> Iterator[Match[str]]:
+        p = self._p0
+        if p is None or flags:
+            p = self.compile(flags)
+        return p.finditer(string)
 
     # -- explanation -----------------------------------------------------------------
 

@@ -61,7 +61,10 @@ class Recipe(Regex):
 
     def is_valid(self, text: str) -> bool:
         """``True`` if the whole of ``text`` matches this recipe."""
-        return self.fullmatch(text) is not None
+        p = self._p0
+        if p is None:
+            p = self.compile()
+        return p.fullmatch(text) is not None
 
     def supported_flavors(self) -> List[str]:
         """Flavors this recipe can be exported to."""
