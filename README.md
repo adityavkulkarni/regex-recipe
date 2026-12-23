@@ -14,7 +14,8 @@ Regular expressions are easy to get almost right. regex-recipes gives you patter
   - Many are also checked against Python's own parsers, or the official specification, on thousands of generated inputs.
 - **A builder** that composes patterns from named parts, and **plain-English explanations** of any pattern.
 - **Export to 7 regex flavors:** JavaScript/TypeScript, Go, Java/Kotlin, C#/.NET, PHP/PCRE, Rust and Python. If a flavor can't express a pattern, you get an error, not a pattern that quietly means something else.
-- **Searching that handles real text.** It skips matches glued to a longer word or number, and it is often faster than the same pattern through `re`.
+- **Searching that handles real text.** Recipes skip matches glued to a longer word or number.
+- **Faster than `re`, for your own patterns too.** Wrap any pattern in `Raw`, and searching skips text that can't match. On rebar, the standard regex benchmark suite, it averages 2.2 times the speed of `re`, with identical matches.
 
 It has no dependencies, ships full type hints, and runs on Python 3.9 and newer.
 
@@ -288,33 +289,63 @@ $ regex-recipes flavors                         # supported flavors and how they
 
 ## Performance
 
-These measurements come from [`benchmarks/bench.py`](https://github.com/adityavkulkarni/regex-recipes/blob/main/benchmarks/bench.py) on CPython 3.11 under Windows. Timings vary by about ±30% between runs. The script uses only the standard library, so you can run it on your own machine. The [full results](https://github.com/adityavkulkarni/regex-recipes/blob/main/benchmarks/results-py311-windows.md) include every case.
+regex-recipes searches with Python's own `re`, so it finds exactly the matches `re` finds. It's faster because it starts `re` less often:
 
-| Task | Plain `re` or standard library | regex-recipes |
+- **It skips text that can't match.** It reads the pattern the way `re` compiles it and finds text that every match needs: the `@` in an email pattern, `Holmes` in `\w+\s+Holmes`. A string without that text is rejected at once by Python's `in`, which runs at memory speed. grep uses the same trick.
+- **It jumps through long text.** `re` tries a match at every position, unless the pattern starts with literal text. regex-recipes jumps from one occurrence of the required text to the next with `str.find`, and starts `re` only where a match can begin. Where occurrences are close together, `re` takes over again.
+- **It builds better patterns.** A keyword list compiles to a prefix tree, so the engine follows one branch instead of trying thousands of alternatives. Recipes avoid the nested quantifiers that make some patterns take exponential time on hostile input.
+
+The first two apply to every pattern, including your own wrapped in `Raw`.
+
+### Measured
+
+The [benchmark suite](https://github.com/adityavkulkarni/regex-recipes/tree/main/benchmarks) checks that both sides return the same results before timing anything, and reports medians with 95% confidence intervals. These figures come from CPython 3.11 on Windows. Absolute times differ between machines, so compare the ratios.
+
+**Hand-written patterns.** [rebar](https://github.com/BurntSushi/rebar) is the standard benchmark suite for comparing regex engines. It defines 145 benchmarks for Python's `re`, from literal search to log parsing, on real text such as subtitles, novels, source code and logs. Each pattern runs as `Regex(Raw(pattern))`:
+
+| Benchmarks | Geometric mean | Faster | Same | Slower |
+|---|---:|---:|---:|---:|
+| All 145 | **2.22×** | 47 | 67 | 31 |
+| The 90 on 100 KB of text or more | **2.37×** | 34 | 52 | 4 |
+| The 24 on under 1 KB | 0.88× | 1 | 5 | 18 |
+
+A benchmark counts as faster or slower only when its whole confidence interval is above or below 1. 26 of them are at least 10 times faster. Some examples:
+
+| Pattern | Text | `re` | regex-recipes |
+|---|---|---:|---:|
+| `\w+\s+Holmes` | The Adventures of Sherlock Holmes, 595 KB | 16.5 ms | **0.59 ms** |
+| `[a-q][^u-z]{13}x` | the same | 11.1 ms | **0.24 ms** |
+| `.{0,2}(Tom\|Sawyer\|Huckleberry\|Finn)` | Mark Twain's collected works, 16 MB | 326 ms | **28.5 ms** |
+| `[\w]+://[^/\s?#]+[^\s?#]+(?:\?[^\s#]*)?(?:#[^\s]*)?` | mariomka's regex benchmark, 6.8 MB | 82.5 ms | **5.1 ms** |
+| `([^ @]+)@([^ @]+)`, line by line | Linux HOWTOs, 1.1 million lines | 1.54 s | **0.10 s** |
+| `Sherlock Holmes` | English subtitles, 899 KB | 0.23 ms | 0.23 ms |
+
+The [full results](https://github.com/adityavkulkarni/regex-recipes/blob/main/benchmarks/results/rebar-py311-windows.md) list every benchmark.
+
+**Patterns built with regex-recipes.** For 200 random patterns, finding every match in 899 KB of English subtitles is 2.86 times as fast on average (geometric mean), and no pattern is more than 4% slower. See the [results](https://github.com/adityavkulkarni/regex-recipes/blob/main/benchmarks/results/random-py311-windows.md).
+
+**Recipes,** against `re` running a pattern that gives the same results, and against the standard library:
+
+| Task | Baseline | regex-recipes |
 |---|---|---|
-| Find 5,000 keywords in 141 KB of text | `"\|".join(words)`: 764 ms | `OneOf(*words)`: **4.7 ms** |
-| Check 50,000 log lines for an email address | same pattern through `re`: 68 ms | `recipes.email.search`: **6.0 ms** |
-| Check 50,000 log lines for a time | same pattern through `re`: 33 ms | `recipes.time_24h.search`: **5.6 ms** |
-| Validate IPv4 addresses | `ipaddress.IPv4Address`: 1.2 µs | `recipes.ipv4.is_valid`: **0.21 µs** |
-| Validate JSON numbers | `json.loads`: 1.2 µs | `recipes.json_number.is_valid`: **0.21 µs** |
-| Validate UUIDs | `uuid.UUID`: 0.65 µs | `recipes.uuid.is_valid`: **0.23 µs** |
-| A 25-character hostile input | a popular email regex: 478 ms | `recipes.email.is_valid`: **0.24 µs** |
+| Find any of 4,996 keywords in 141,000 characters | `"\|".join(words)`: 651 ms | `OneOf(words)`: **3.6 ms** |
+| Check 50,000 log lines for an email address | `re`, same results: 151 ms | `recipes.email.search`: **5.1 ms** |
+| Extract URLs from 6.8 MB of text | `re`, same results: 175 ms | `recipes.url.finditer`: **7.9 ms** |
+| Validate IPv4 addresses | `ipaddress.IPv4Address`: 1.01 µs | `recipes.ipv4.is_valid`: **0.20 µs** |
+| Validate JSON numbers | `json.loads`: 0.84 µs | `recipes.json_number.is_valid`: **0.19 µs** |
+| Validate UUIDs | `uuid.UUID`: 0.57 µs | `recipes.uuid.is_valid`: **0.16 µs** |
+| A 25-character hostile input | a popular email regex: 337 ms | `recipes.email.is_valid`: **0.17 µs** |
 
-The speed comes from three things:
+See the [results](https://github.com/adityavkulkarni/regex-recipes/blob/main/benchmarks/results/recipes-py311-windows.md).
 
-- **Better patterns.** A keyword list compiles to a prefix tree, so the engine follows one branch instead of trying thousands of alternatives.
-- **Skipping text that can't match.**
-  - Every email address contains `@`, so a line without one can't match, and Python's `in` checks that at memory speed. grep uses the same trick.
-  - regex-recipes works out this required text from the pattern itself, for every pattern you build, not just the recipes.
-- **No catastrophic backtracking.** Recipes avoid the nested quantifiers that make some patterns take exponential time on hostile input, and the tests check that.
+### Where it's slower
 
-It isn't always faster:
+- **Each call costs about 0.08 µs more** than calling the compiled pattern directly, for the Python method around `re`. On inputs of a few dozen characters this shows: 18 of rebar's 24 benchmarks under 1 KB run at 0.76 to 0.97 times the speed of `re`.
+- **Short lines that `re` rejects by itself.** When a pattern starts with literal text, `re` looks for that text in C and rejects a short line in about 0.05 µs, as fast as a Python method call. Searching the 890,000 lines of CPython's source for AWS keys, `(?:ASIA|AKIA|AROA|AIDA)` followed by 16 characters, takes 1.8 times as long. Across 200 random patterns searched line by line, the median is 0.86 times the speed of `re`, while patterns with required text after their start run 3 times as fast on average.
+- **Text built to defeat `str.find`.** For 30 `a`s followed by a `b`, searched in 100 KB of `a`s, `str.find` is slower than `re`'s own search: the search takes 1.8 times as long.
+- **ISO dates.** `date.fromisoformat` is written in C and checks a date in 83 ns; `recipes.iso_date.is_valid` takes 137 ns.
 
-- **Matching runs in Python's own `re` engine.** Each call through regex-recipes costs about 40 ns more than calling a compiled pattern directly.
-- **Patterns that start with fixed text.** `re` already scans ahead for text like `https?://`, so for these `recipe.search` takes about 0.15 µs per line instead of 0.06 µs.
-- **Extracting IPv4 addresses from a 1.8 MB log.** This takes 1.3 times as long as the common `\b(?:\d{1,3}\.){3}\d{1,3}\b`. The extra time buys the standalone checks; that regex also returned 2,000 invalid addresses, such as `330.77.202.24`.
-
-In a tight loop where every nanosecond counts, call `.compile()` once and use the `re.Pattern` it returns.
+In a tight loop over short strings, call `.compile()` once and use the `re.Pattern` it returns.
 
 ## How it's tested
 

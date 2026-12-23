@@ -12,6 +12,8 @@ This project follows [Semantic Versioning](https://semver.org/). Before 1.0, min
   - **Only the end of the text** is searched for a pattern of bounded length that ends with `$` or `\Z`.
   - **Knowing when not to.** A cost model, calibrated against `re`, leaves the search to `re` where its own scan is as fast. That covers patterns that start with literal text, patterns that start with `^` or `\A`, and text where candidates are close together.
 - **A benchmark suite** in [`benchmarks/`](benchmarks/README.md). It runs all 145 benchmarks that [rebar](https://github.com/BurntSushi/rebar) defines for Python's `re`, 200 random patterns and the recipes, with interleaved timing and confidence intervals.
+  - On rebar's hand-written patterns, regex-recipes averages 2.22 times the speed of `re` (geometric mean). It is faster in 47 benchmarks, the same in 67 and slower in 31, mostly on inputs under 1 KB, where a Python method call costs more than it saves.
+  - It replaces `benchmarks/bench.py`.
 
 ### Changed
 

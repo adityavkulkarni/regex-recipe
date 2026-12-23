@@ -7,9 +7,9 @@ checks the search engine's cost model on your machine.
 
 | Script | Measures | Data | Run time |
 |---|---|---|---|
-| [`rebar.py`](rebar.py) | All 145 benchmarks that [rebar](https://github.com/BurntSushi/rebar), the standard cross-engine regex benchmark suite, defines for Python's `re`. Each runs through `re` and through regex-recipes as `Regex(Raw(pattern))`, and both must reproduce rebar's expected count. | rebar's corpora: English, Russian and Chinese subtitles, Sherlock Holmes, Mark Twain, the Linux HOWTOs, CPython and Rust source code, Unicode data, logs, DNA. About 110 MB, downloaded once and checked against rebar's git object IDs. | about an hour |
+| [`rebar.py`](rebar.py) | All 145 benchmarks that [rebar](https://github.com/BurntSushi/rebar), the standard cross-engine regex benchmark suite, defines for Python's `re`. Each runs through `re` and through regex-recipes as `Regex(Raw(pattern))`, and both must reproduce rebar's expected count. | rebar's corpora: English, Russian and Chinese subtitles, Sherlock Holmes, Mark Twain, the Linux HOWTOs, CPython and Rust source code, Unicode data, logs, DNA. About 110 MB, downloaded once and checked against rebar's git object IDs. | about 15 minutes |
 | [`random_patterns.py`](random_patterns.py) | 200 random patterns built with regex-recipes, each run three ways: `re`, the builder object, and the same pattern string through `Raw`. | rebar's English subtitles sample (899 KB). | about 15 minutes |
-| [`recipes.py`](recipes.py) | The recipes against `re` running a pattern with the same results, and against the standard-library parsers. | A synthetic log, the Linux HOWTOs, mariomka's regex-benchmark input. | about 10 minutes |
+| [`recipes.py`](recipes.py) | The recipes against `re` running a pattern with the same results, and against the standard-library parsers. | A synthetic log, the Linux HOWTOs, mariomka's regex-benchmark input. | about 5 minutes |
 | [`calibrate.py`](calibrate.py) | What `re` spends per character to find matches by itself, what `str.find` spends, and what the engine spends per candidate, next to the estimates the engine uses to choose between them. | The Sherlock Holmes text from rebar. | under a minute |
 
 ```console
@@ -67,7 +67,7 @@ subset, and `rebar.py --list` lists the benchmarks. The rebar files are cached i
   which reads the same parse tree `re` compiles, so the engine's shortcuts apply to them as
   they do to patterns built from components. Where `re` already scans fast by itself, the
   engine leaves the work to it, and what remains is the cost of a Python method call: about
-  0.03 to 0.1 µs, which shows on inputs of a few dozen characters.
+  0.08 µs, which shows on inputs of a few dozen characters.
 - **The random suite measures patterns built with regex-recipes**, three ways: through
   `re`, through the builder object and through `Raw`. The last two should take the same
   time.

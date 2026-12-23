@@ -17,7 +17,7 @@ Two deliberate differences from rebar's own Python runner:
 * The grep models split the haystack into lines once, outside the timed region, so the
   times measure matching rather than ``str.split``.
 
-Run:  python benchmarks/rebar.py                 every benchmark (about an hour)
+Run:  python benchmarks/rebar.py                 every benchmark (about 15 minutes)
       python benchmarks/rebar.py --filter sherlock --quick
       python benchmarks/rebar.py --list
 """
