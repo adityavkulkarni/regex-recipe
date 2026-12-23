@@ -1,0 +1,35 @@
+name: Bug report
+description: A pattern matches what it shouldn't, misses what it should, or something crashes
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: The code you ran, what you expected, and what you got.
+      placeholder: |
+        recipes.email.is_valid("a@b.co")  -> False, expected True
+    validations:
+      required: true
+  - type: dropdown
+    id: flavor
+    attributes:
+      label: Where did it go wrong?
+      options:
+        - Python
+        - Exported to JavaScript / TypeScript
+        - Exported to Go
+        - Exported to Java / Kotlin
+        - Exported to C# / .NET
+        - Exported to PHP / PCRE
+        - Exported to Rust
+        - Command line
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Versions
+      description: Output of `python -c "import regex_recipes, sys; print(regex_recipes.__version__, sys.version)"`
+    validations:
+      required: true

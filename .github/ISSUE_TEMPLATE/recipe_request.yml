@@ -1,0 +1,49 @@
+name: Recipe request
+description: Ask for a pattern that isn't in the catalog yet
+labels: ["recipe"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks! Good examples are the most useful part of a request: they become the recipe's tests.
+        Check [RECIPES.md](https://github.com/adityavkulkarni/regex-recipes/blob/main/RECIPES.md) first in case it already exists.
+  - type: input
+    id: what
+    attributes:
+      label: What should it match?
+      placeholder: e.g. a German VAT number
+    validations:
+      required: true
+  - type: textarea
+    id: examples
+    attributes:
+      label: Strings it should match
+      description: One per line.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: counterexamples
+    attributes:
+      label: Similar strings it should NOT match
+      description: One per line. Near misses are the most helpful.
+      render: text
+  - type: input
+    id: reference
+    attributes:
+      label: Specification or reference
+      description: A standard, RFC, or official page that defines the format, if there is one.
+  - type: dropdown
+    id: languages
+    attributes:
+      label: Where will you use it?
+      multiple: true
+      options:
+        - Python
+        - JavaScript / TypeScript
+        - Go
+        - Java / Kotlin
+        - C# / .NET
+        - PHP
+        - Rust
+        - Command line
