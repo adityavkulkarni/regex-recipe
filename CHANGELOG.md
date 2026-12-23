@@ -2,7 +2,7 @@
 
 This project follows [Semantic Versioning](https://semver.org/). Before 1.0, minor versions may change behavior. Each such change is listed under "Changed".
 
-## 0.2.0 (unreleased)
+## 0.2.0 (2026-12-23)
 
 A rewrite. Patterns that 0.1 silently built wrong are now correct, and the library now ships ready-made recipes, export to other languages, explanations and a command-line tool.
 
@@ -23,6 +23,7 @@ A rewrite. Patterns that 0.1 silently built wrong are now correct, and the libra
 - **Standalone search.** A recipe searching text skips matches glued to a longer word or number: `ipv4` finds nothing in `300.1.1.1`, and `url` leaves out trailing punctuation. Use `.standalone()` on any pattern, or the `Standalone` component.
 - **Export to 7 flavors** with `.to(flavor)`: Python, JavaScript/TypeScript, PCRE/PHP, Java/Kotlin, .NET/C#, Go/RE2 and Rust.
   - Named groups, anchors and flags are translated for each engine.
+  - Scoped flags such as `(?i:...)` export to JavaScript as ES2025 modifiers, which need Node.js 23 or newer.
   - Unsupported features raise `UnsupportedFeatureError` instead of exporting a wrong pattern.
   - `.to_code(flavor)` produces a copy-paste snippet.
 - **`.explain()`** describes any pattern in plain English.

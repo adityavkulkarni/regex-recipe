@@ -269,6 +269,7 @@ $ regex-recipes flavors                         # supported flavors and how they
 
 - **Every recipe except `password` exports to all seven flavors.** `password` uses lookaheads, which Go and Rust don't have.
 - **Recipes use ASCII classes** such as `[0-9]` and `[a-zA-Z]`, so they match the same text in every language. The exceptions are `url` and `password`, which use `\s` for whitespace; engines disagree about a few non-ASCII spaces.
+- **Scoped flags need ES2025 JavaScript.** Mixing flags in one pattern, as in `Regex("id:", Regex("abc").ignore_case())`, exports to JavaScript as `id:(?i:abc)`. Node.js 23 and newer accept that syntax; older engines reject the pattern with a syntax error rather than misreading it.
 - **`Digit()` and `WordChar()` (`\d`, `\w`) depend on the engine.** They match non-ASCII digits and letters in Python and .NET, but not in JavaScript or Java.
 
 ## Performance

@@ -64,7 +64,7 @@ What makes a good recipe:
 
 ## Check exports in other engines
 
-`tests/test_engines.py` runs every exported pattern in the real JavaScript, Go, Java, PHP (PCRE) and .NET engines and compares the results with Python. It uses whichever of `node`, `go`, `java`, `php` and `dotnet` are installed. CI runs all of them, so you don't need every runtime locally.
+`tests/test_engines.py` runs every exported pattern in the real JavaScript, Go, Java, PHP (PCRE) and .NET engines and compares the results with Python. It uses whichever of `node`, `go`, `java`, `php` and `dotnet` are installed. CI runs all of them, so you don't need every runtime locally. The JavaScript checks need Node.js 23 or newer.
 
 ## Before you open a pull request
 
