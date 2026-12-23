@@ -18,8 +18,8 @@ jobs:
     name: Lint, types, docs
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
       - run: python -m pip install -e ".[dev]"
@@ -40,9 +40,14 @@ jobs:
         exclude:
           - os: macos-latest  # Apple-silicon runners have no Python 3.9 builds
             python: "3.9"
+          - os: ubuntu-latest  # Ubuntu 26.04 has no Python 3.9 builds; 24.04 does
+            python: "3.9"
+        include:
+          - os: ubuntu-24.04
+            python: "3.9"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
           allow-prereleases: true
@@ -58,25 +63,25 @@ jobs:
     name: Exported patterns match in JS, Go, Java, PCRE and .NET
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: "22"
-      - uses: actions/setup-go@v5
+          node-version: "24"  # scoped flags such as (?i:...) need ES2025 regex modifiers: Node.js 23+
+      - uses: actions/setup-go@v7
         with:
           go-version: stable
           cache: false
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
       - uses: shivammathur/setup-php@v2
         with:
           php-version: "8.3"
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: "8.0.x"
       - run: python -m pip install -e . pytest hypothesis
@@ -88,20 +93,35 @@ jobs:
     name: Build and check the package
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
       - run: python -m pip install build twine
       - run: python -m build
       - run: python -m twine check --strict dist/*
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+
+  package-install:
+    name: Install the built wheel
+    needs: package
+    runs-on: ubuntu-latest
+    steps:
+      # The same hand-off as release.yml: a fresh runner, no source checkout, only the
+      # files the package job built.
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
       - name: Install the wheel in a clean environment
         run: |
           python -m venv /tmp/wheel-env
           /tmp/wheel-env/bin/pip install dist/*.whl
           /tmp/wheel-env/bin/python -c "from regex_recipes import recipes; assert recipes.email.is_valid('a@b.co')"
           /tmp/wheel-env/bin/regex-recipes --version
-      - uses: actions/upload-artifact@v4
-        with:
-          name: dist
-          path: dist/
