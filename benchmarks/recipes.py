@@ -92,14 +92,24 @@ def bench_validation() -> None:
     print("\n## Validate strings: recipe vs standard-library parser\n")
     print(
         "Inputs: about 200 per format, a mix of valid and invalid, generated with a fixed "
-        "seed. Time per input.\n"
+        "seed. Only inputs where the parser and the recipe agree are timed; the others are "
+        "listed below the table. Time per input.\n"
     )
     print(
         "| format | stdlib parser | stdlib | `recipe.is_valid` | compiled `fullmatch` "
         "| recipe vs stdlib |"
     )
     print("|---|---|---:|---:|---:|---|")
-    for name, recipe, parser, parser_name, inputs in validation_inputs(random.Random(7)):
+    left_out: List[str] = []
+    for name, recipe, parser, parser_name, generated in validation_inputs(random.Random(7)):
+        inputs = [s for s in generated if accepts(parser, s) == recipe.is_valid(s)]
+        others = [s for s in generated if s not in inputs]
+        if others:
+            verdict = "accepts" if accepts(parser, others[0]) else "rejects"
+            left_out.append(
+                f"{len(others)} {name} inputs such as `{others[0]}`, which `{parser_name}` "
+                f"{verdict} and the recipe does not"
+            )
         full = recipe.compile().fullmatch
         is_valid = recipe.is_valid
         t = timed(
@@ -116,6 +126,8 @@ def bench_validation() -> None:
             f"| {speedup(t['stdlib'], t['recipe'])} |",
             flush=True,
         )
+    if left_out:
+        print("\nLeft out: " + "; ".join(left_out) + ".")
 
 
 # ---- searching line by line -------------------------------------------------------------
